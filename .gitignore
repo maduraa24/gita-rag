@@ -1,6 +1,21 @@
+# Environment & secrets
 .env
-.venv/
+.env.*
+!.env.example
+
+# Source PDFs, OCR text, verses and search index
 data/
+chroma_db/
+
+# Python virtual environment & caches
+.venv/
 __pycache__/
 *.py[cod]
-chroma_db/
+*$py.class
+.pytest_cache/
+
+# Streamlit & local tooling
+.streamlit/secrets.toml
+*.log
+.DS_Store
+Thumbs.db

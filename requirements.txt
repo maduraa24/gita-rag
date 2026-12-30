@@ -1,0 +1,9 @@
+pymupdf
+pytesseract
+pillow
+sentence-transformers
+chromadb
+rank-bm25
+google-genai
+streamlit
+python-dotenv

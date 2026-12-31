@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #060914;
+      font-family: Georgia, "Times New Roman", serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .screen {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #060914;
+      transition: opacity 0.75s ease;
+    }
+    .screen.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .full-art {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .skip-btn {
+      position: fixed;
+      top: 16px;
+      right: 18px;
+      z-index: 100;
+      background: rgba(11, 31, 77, 0.82);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.48);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 13px;
+      font-family: system-ui, -apple-system, sans-serif;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      transition: background 0.2s ease, transform 0.15s ease;
+    }
+    .skip-btn:hover {
+      background: rgba(21, 54, 117, 0.96);
+      transform: translateY(-1px);
+    }
+    .sound-btn {
+      position: fixed;
+      top: 16px;
+      left: 18px;
+      z-index: 100;
+      background: rgba(11, 31, 77, 0.86);
+      color: #ffffff;
+      border: 1px solid #f2c97d;
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 13px;
+      font-family: system-ui, -apple-system, sans-serif;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      display: none;
+      transition: background 0.2s ease, transform 0.15s ease;
+    }
+    .sound-btn.visible {
+      display: inline-block;
+    }
+    .sound-btn:hover {
+      background: #153675;
+    }
+    .enter-btn {
+      position: fixed;
+      bottom: 58px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      background: rgba(11, 31, 77, 0.9);
+      color: #ffffff;
+      border: 2px solid #f2c97d;
+      border-radius: 999px;
+      padding: 10px 28px;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      cursor: pointer;
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.45s ease, background 0.2s ease, transform 0.15s ease;
+    }
+    .enter-btn.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .enter-btn:hover {
+      background: #153675;
+      transform: translateX(-50%) scale(1.03);
+    }
+    .scroll-hint {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 50;
+      color: rgba(255, 255, 255, 0.9);
+      background: rgba(6, 9, 20, 0.68);
+      padding: 6px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-family: system-ui, -apple-system, sans-serif;
+      letter-spacing: 0.3px;
+      pointer-events: none;
+      animation: pulseHint 2.2s ease-in-out infinite;
+    }
+    @keyframes pulseHint {
+      0%, 100% { opacity: 0.65; }
+      50% { opacity: 1; }
+    }
+
+    /* Screen 2 Red Curtains */
+    #screen2 {
+      background: #140406;
+    }
+    .curtain {
+      position: fixed;
+      top: 0;
+      width: 50.5vw;
+      height: 100vh;
+      z-index: 40;
+      background:
+        repeating-linear-gradient(
+          90deg,
+          #6b0710 0px,
+          #9e0b18 22px,
+          #4f040a 44px,
+          #8f0915 68px
+        );
+      box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.65);
+      transition: transform 1.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .curtain-left {
+      left: 0;
+      border-right: 3px solid #d4a64a;
+    }
+    .curtain-right {
+      right: 0;
+      border-left: 3px solid #d4a64a;
+    }
+    #screen2.curtains-open .curtain-left {
+      transform: translateX(-102%);
+    }
+    #screen2.curtains-open .curtain-right {
+      transform: translateX(102%);
+    }
+  </style>
+</head>
+<body>
+  <audio id="introAudio" loop preload="auto"></audio>
+
+  <button id="soundBtn" class="sound-btn" type="button">Tap for sound</button>
+  <button id="skipBtn" class="skip-btn" type="button">Skip intro</button>
+
+  <!-- Screen 1: Vishwarupa -->
+  <div id="screen1" class="screen">
+    <img id="imgVishwarupa" class="full-art" alt="Vishwarupa" />
+    <div class="scroll-hint">Scroll or swipe to continue</div>
+  </div>
+
+  <!-- Screen 2: Red Curtains + Radha Krishna -->
+  <div id="screen2" class="screen hidden">
+    <img id="imgRadhaKrishna" class="full-art" alt="Sri Sri Radha Krishna" />
+    <div class="curtain curtain-left"></div>
+    <div class="curtain curtain-right"></div>
+    <button id="enterBtn" class="enter-btn" type="button">Enter</button>
+    <div id="s2Hint" class="scroll-hint" style="opacity: 0;">Scroll, swipe, or click Enter</div>
+  </div>
+
+  <script>
+    (function () {
+      const audio = document.getElementById("introAudio");
+      const imgVishwarupa = document.getElementById("imgVishwarupa");
+      const imgRadhaKrishna = document.getElementById("imgRadhaKrishna");
+      const screen1 = document.getElementById("screen1");
+      const screen2 = document.getElementById("screen2");
+      const soundBtn = document.getElementById("soundBtn");
+      const skipBtn = document.getElementById("skipBtn");
+      const enterBtn = document.getElementById("enterBtn");
+      const s2Hint = document.getElementById("s2Hint");
+
+      let initialized = false;
+      let currentScreen = 1;
+      let curtainsOpened = false;
+      let doneSent = false;
+      let audioStarted = false;
+      let touchStartY = null;
+      let touchStartX = null;
+      let wheelLock = false;
+
+      function sendToStreamlit(type, extra) {
+        window.parent.postMessage(
+          Object.assign({ isStreamlitMessage: true, type: type }, extra || {}),
+          "*"
+        );
+      }
+
+      function tryPlayAudio() {
+        if (!audio.src || audioStarted) return;
+        const p = audio.play();
+        if (p && typeof p.then === "function") {
+          p.then(function () {
+            audioStarted = true;
+            soundBtn.classList.remove("visible");
+          }).catch(function () {
+            soundBtn.classList.add("visible");
+          });
+        }
+      }
+
+      function stopAudio() {
+        audio.pause();
+        audio.currentTime = 0;
+      }
+
+      function finishIntro() {
+        if (doneSent) return;
+        doneSent = true;
+        currentScreen = 3;
+        stopAudio();
+        sendToStreamlit("streamlit:setComponentValue", {
+          value: "done",
+          dataType: "json"
+        });
+      }
+
+      function goToScreen2() {
+        if (currentScreen !== 1) return;
+        currentScreen = 2;
+        screen1.classList.add("hidden");
+        screen2.classList.remove("hidden");
+        setTimeout(function () {
+          screen2.classList.add("curtains-open");
+        }, 120);
+        setTimeout(function () {
+          curtainsOpened = true;
+          enterBtn.classList.add("visible");
+          s2Hint.style.opacity = "1";
+        }, 1550);
+      }
+
+      function handleAdvance() {
+        if (wheelLock || doneSent) return;
+        if (currentScreen === 1) {
+          wheelLock = true;
+          goToScreen2();
+          setTimeout(function () { wheelLock = false; }, 700);
+        } else if (currentScreen === 2 && curtainsOpened) {
+          wheelLock = true;
+          finishIntro();
+        }
+      }
+
+      // Unlock audio on first user click or tap anywhere if autoplay was blocked
+      function onFirstGesture(e) {
+        if (e.target === skipBtn || doneSent) return;
+        if (!audioStarted) {
+          tryPlayAudio();
+        }
+      }
+      document.addEventListener("pointerdown", onFirstGesture, true);
+      soundBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        tryPlayAudio();
+      });
+
+      skipBtn.addEventListener("click", finishIntro);
+      enterBtn.addEventListener("click", function () {
+        if (curtainsOpened) finishIntro();
+      });
+
+      window.addEventListener("wheel", function (e) {
+        if (Math.abs(e.deltaY) > 10 || Math.abs(e.deltaX) > 10) {
+          handleAdvance();
+        }
+      }, { passive: true });
+
+      window.addEventListener("touchstart", function (e) {
+        if (e.touches && e.touches.length > 0) {
+          touchStartY = e.touches[0].clientY;
+          touchStartX = e.touches[0].clientX;
+        }
+      }, { passive: true });
+
+      window.addEventListener("touchend", function (e) {
+        if (touchStartY === null || !e.changedTouches || e.changedTouches.length === 0) return;
+        const dy = touchStartY - e.changedTouches[0].clientY;
+        const dx = touchStartX - e.changedTouches[0].clientX;
+        touchStartY = null;
+        touchStartX = null;
+        if (Math.abs(dy) > 25 || Math.abs(dx) > 25) {
+          handleAdvance();
+        }
+      }, { passive: true });
+
+      window.addEventListener("keydown", function (e) {
+        if (e.key === "ArrowDown" || e.key === "PageDown" || e.key === " ") {
+          handleAdvance();
+        }
+      });
+
+      window.addEventListener("message", function (event) {
+        if (!event.data || event.data.type !== "streamlit:render") return;
+        const args = event.data.args || {};
+        if (!initialized) {
+          initialized = true;
+          if (args.vishwarupa) imgVishwarupa.src = args.vishwarupa;
+          if (args.radha_krishna) imgRadhaKrishna.src = args.radha_krishna;
+          if (args.audio) {
+            audio.src = args.audio;
+            tryPlayAudio();
+          }
+        }
+        sendToStreamlit("streamlit:setFrameHeight", {
+          height: window.innerHeight || 800
+        });
+      });
+
+      sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+      sendToStreamlit("streamlit:setFrameHeight", {
+        height: window.innerHeight || 800
+      });
+    })();
+  </script>
+</body>
+</html>

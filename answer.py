@@ -45,7 +45,7 @@ _ANSWER_SYSTEM = (
     "2. Cite every point as (BG chapter.verse) — or (BG chapter.start-end) for grouped verses.\n"
     "3. Only cite verses that appear in the provided passages. Never invent verses or quotations.\n"
     "4. Explain clearly in simple, everyday words. Do NOT copy-paste whole purports.\n"
-    "5. Clearly separate **Verse Translation** from **Srila Prabhupada's Purport**.\n"
+    "5. Clearly separate **Verse Translation** from **Srila Prabhupada's Purport**. Bold only a few key phrases across the answer so it stays clean and easy to read.\n"
     "6. Use only SHORT verbatim quotes (a brief phrase or single sentence at most) copied EXACTLY "
     "from the provided [TRANSLATION] or [PURPORT] text inside double quotes.\n"
     "7. For follow-up questions like \"explain that more\", deepen the explanation in your own simple "
@@ -54,6 +54,23 @@ _ANSWER_SYSTEM = (
     "8. If the provided passages do not answer the question (for example, off-topic questions), "
     "reply strictly with: \"The retrieved passages from Bhagavad-gita As It Is do not answer this question.\" "
     "and do not answer from general knowledge."
+)
+
+OFF_TOPIC_REPLY = (
+    "Hare Krishna! I can answer questions only about the Bhagavad-gita As It Is. "
+    "Please ask me something about the Gita."
+)
+
+_TOPIC_CLASSIFIER_SYSTEM = (
+    "You are a topic classifier for a Bhagavad-gita As It Is Q&A assistant.\n"
+    "Decide whether the user's latest question is ON_TOPIC or OFF_TOPIC.\n"
+    "ON_TOPIC includes:\n"
+    "- Anything about the Bhagavad-gita, Krishna, Arjuna, Kurukshetra, Srila Prabhupada, Vedic/spiritual teachings, karma, dharma, bhakti, yoga, soul, reincarnation, meditation, or liberation.\n"
+    "- Life, emotional, ethical, or philosophical questions that the Gita addresses (such as anger, fear, grief, anxiety, stress, duty, work, attachment, love, devotion, purpose, mind control, peace).\n"
+    "- Follow-up questions referencing the conversation history (e.g., 'explain that more', 'tell me more', 'why?', 'give an example', 'what does that mean?') when the history is about the Gita or its teachings.\n"
+    "OFF_TOPIC includes:\n"
+    "- Sports, news, politics, current events, entertainment, movies, coding, math, science trivia, recipes, weather, or any mundane topic unrelated to the Bhagavad-gita or life philosophy (e.g. 'Who won IPL 2026?').\n"
+    "Reply with ONLY one word: ON_TOPIC or OFF_TOPIC."
 )
 
 _CLIENT_CACHE: dict = {}
@@ -199,8 +216,9 @@ def _build_context(retrieved: dict) -> str:
 
 
 def _norm_for_quote_check(text: str) -> str:
-    """Normalize whitespace, smart quotes, and line-break hyphens for substring matching."""
-    t = _HYPHEN_BREAK_RE.sub(r"\1\2", text)
+    """Normalize whitespace, markdown bold markers, smart quotes, and hyphens for matching."""
+    t = text.replace("**", "").replace("__", "").replace("*", "")
+    t = _HYPHEN_BREAK_RE.sub(r"\1\2", t)
     t = t.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
     t = t.replace("—", "-").replace("–", "-")
     t = re.sub(r"\s+", " ", t).strip().lower()
@@ -326,11 +344,43 @@ def _build_sources(retrieved: dict) -> list[dict]:
     return sources
 
 
+def is_on_topic(question: str, history: list[dict] | None = None) -> bool:
+    """Return True if the question is about Bhagavad-gita, its life teachings, or a follow-up."""
+    if retriever.parse_verse_ref(question) is not None:
+        return True
+    hist_text = _format_history(history)
+    if hist_text:
+        prompt = f"Conversation history:\n{hist_text}\n\nLatest question: {question}\n\nClassification:"
+    else:
+        prompt = f"Latest question: {question}\n\nClassification:"
+    try:
+        label = _call_gemini(prompt, system_instruction=_TOPIC_CLASSIFIER_SYSTEM, temperature=0.0)
+    except RuntimeError:
+        # On transient API errors, let answer_question's main try/except surface the error cleanly
+        return True
+    return "OFF_TOPIC" not in label.upper()
+
+
 def answer_question(
     question: str,
     history: list[dict] | None = None,
 ) -> dict:
-    """End-to-end grounded RAG: rewrite -> hybrid/direct retrieve -> generate -> verify."""
+    """End-to-end grounded RAG: topic check -> rewrite -> hybrid/direct retrieve -> generate -> verify."""
+    if not is_on_topic(question, history=history):
+        return {
+            "question": question,
+            "rewritten_query": None,
+            "answer": OFF_TOPIC_REPLY,
+            "retrieved_verses": [],
+            "sources": [],
+            "quoted_verses": [],
+            "unverified_citations": [],
+            "unverified_quotes": [],
+            "retrieval_mode": "off_topic",
+            "error": None,
+            "is_busy": False,
+        }
+
     user_ref = retriever.parse_verse_ref(question)
     rewritten = rewrite_query(question, history=history)
     # Only use direct verse lookup when the USER explicitly named a verse reference

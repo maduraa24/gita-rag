@@ -1,0 +1,194 @@
+"""FastAPI backend for Bhagavad-gita As It Is Q&A (serves API + built React frontend)."""
+
+from datetime import datetime
+from functools import lru_cache
+import hashlib
+import json
+from pathlib import Path
+import re
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+import pymupdf
+import uvicorn
+
+import answer as rag
+import search as retriever
+
+BASE_DIR = Path(__file__).resolve().parent
+PAGE_MAP_PATH = BASE_DIR / "data" / "page_map.json"
+VERSES_PATH = BASE_DIR / "data" / "verses.jsonl"
+SHLOKA_CROPS_DIR = BASE_DIR / "data" / "shloka_crops"
+FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
+KOLKATA_TZ = ZoneInfo("Asia/Kolkata")
+
+CURATED_SHLOKAS = [
+    (1, 1), (2, 7), (2, 13), (2, 14), (2, 20), (2, 22), (2, 27), (2, 47), (2, 62), (2, 63),
+    (3, 21), (3, 27), (4, 7), (4, 8), (4, 34), (5, 18), (6, 5), (6, 26), (7, 7), (7, 14),
+    (8, 5), (9, 22), (9, 26), (9, 34), (10, 8), (11, 32), (12, 13), (14, 26), (15, 15), (18, 66),
+]
+
+app = FastAPI(title="Bhagavad-gita As It Is — Q&A")
+
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+
+class ChatRequest(BaseModel):
+    question: str = Field(..., min_length=1)
+    history: list[ChatMessage] = Field(default_factory=list)
+
+
+def _display_krishna_wording(text: str) -> str:
+    """Replace 'The Blessed Lord said:' / 'the Blessed Lord' for display only."""
+    if not text:
+        return text
+    text = re.sub(r"\bThe Blessed Lord said:", "Krishna said:", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bthe Blessed Lord\b", "Krishna", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bBlessed Lord\b", "Krishna", text, flags=re.IGNORECASE)
+    return text
+@lru_cache(maxsize=1)
+def _load_page_map() -> dict:
+    return json.loads(PAGE_MAP_PATH.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def _load_daily_verses() -> list[dict]:
+    by_key = {}
+    with VERSES_PATH.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            rec = json.loads(line)
+            if rec.get("type") == "verse" and rec.get("translation"):
+                by_key[(rec["chapter"], rec["verse_start"])] = rec
+    curated = []
+    for ch, vs in CURATED_SHLOKAS:
+        rec = by_key.get((ch, vs))
+        if rec and (SHLOKA_CROPS_DIR / f"{ch}_{vs}.png").is_file():
+            curated.append({**rec, "crop_file": f"{ch}_{vs}.png"})
+    return curated or list(by_key.values())
+
+
+@lru_cache(maxsize=64)
+def _render_scanned_page_png(pdf_path: str, pdf_page: int, dpi: int = 150) -> bytes:
+    resolved = BASE_DIR / pdf_path if not Path(pdf_path).is_absolute() else Path(pdf_path)
+    with pymupdf.open(resolved) as doc:
+        page = doc[pdf_page - 1]
+        pix = page.get_pixmap(dpi=dpi)
+        return pix.tobytes("png")
+
+
+@app.on_event("startup")
+def _warm_resources() -> None:
+    """Preload search index/models and static JSON maps on server startup."""
+    _load_page_map()
+    _load_daily_verses()
+    retriever._load_resources()
+
+
+@app.get("/api/shloka-of-the-day")
+def shloka_of_the_day() -> dict:
+    """Return one curated verse (Devanagari image + translation) chosen by Asia/Kolkata date."""
+    verses = _load_daily_verses()
+    if not verses:
+        raise HTTPException(status_code=404, detail="No verses available")
+    today_ist = datetime.now(KOLKATA_TZ).date().isoformat()
+    digest = hashlib.sha256(today_ist.encode("utf-8")).hexdigest()
+    rec = verses[int(digest, 16) % len(verses)]
+    ch = rec["chapter"]
+    vs, ve = rec["verse_start"], rec["verse_end"]
+    label = f"BG {ch}.{vs}" if vs == ve else f"BG {ch}.{vs}–{ve}"
+    crop_file = rec.get("crop_file")
+    return {
+        "date_ist": today_ist,
+        "chapter": ch,
+        "verse_start": vs,
+        "verse_end": ve,
+        "label": label,
+        "translation": _display_krishna_wording(rec["translation"]),
+        "sanskrit_image": f"/shlokas/{crop_file}" if crop_file else None,
+    }
+
+
+@app.post("/api/chat")
+def chat(req: ChatRequest) -> dict:
+    """Answer a Gita question using answer.py while keeping GEMINI_API_KEY on the server."""
+    question = req.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+    history = [{"role": m.role, "content": m.content} for m in req.history]
+    out = rag.answer_question(question, history=history)
+    sources = [
+        {
+            **src,
+            "translation": _display_krishna_wording(src.get("translation", "")),
+            "purport_excerpt": _display_krishna_wording(src.get("purport_excerpt", "")),
+        }
+        for src in out.get("sources", [])
+    ]
+    return {
+        "question": out.get("question", question),
+        "answer": _display_krishna_wording(out.get("answer", "")),
+        "sources": sources,
+        "retrieval_mode": out.get("retrieval_mode"),
+        "error": out.get("error"),
+        "is_busy": out.get("is_busy", False),
+    }
+
+
+@app.get("/api/page/{cont_page}/info")
+def scanned_page_info(cont_page: int) -> dict:
+    """Return metadata for a scanned page listed in data/page_map.json."""
+    page_map = _load_page_map()
+    entry = page_map.get(str(cont_page))
+    if not entry:
+        raise HTTPException(status_code=404, detail=f"Page {cont_page} is not listed in page_map.json")
+    return {
+        "page": cont_page,
+        "pdf": entry["pdf"],
+        "pdf_page": entry["pdf_page"],
+        "has_prev": str(cont_page - 1) in page_map,
+        "has_next": str(cont_page + 1) in page_map,
+    }
+
+
+@app.get("/api/page/{cont_page}")
+def scanned_page_image(cont_page: int) -> Response:
+    """Render and return PNG bytes for a scanned page listed in data/page_map.json."""
+    page_map = _load_page_map()
+    entry = page_map.get(str(cont_page))
+    if not entry:
+        raise HTTPException(status_code=404, detail=f"Page {cont_page} is not listed in page_map.json")
+    png_bytes = _render_scanned_page_png(entry["pdf"], entry["pdf_page"])
+    return Response(content=png_bytes, media_type="image/png")
+
+
+if (FRONTEND_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+if SHLOKA_CROPS_DIR.is_dir():
+    app.mount("/shlokas", StaticFiles(directory=str(SHLOKA_CROPS_DIR)), name="shlokas")
+
+
+@app.get("/{full_path:path}")
+def serve_spa(full_path: str):
+    """Serve the built React SPA (or 404 for unknown /api paths)."""
+    if full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="API endpoint not found")
+    index_file = FRONTEND_DIST / "index.html"
+    if index_file.is_file():
+        return FileResponse(index_file)
+    raise HTTPException(
+        status_code=503,
+        detail="Frontend build not found. Run 'cd frontend && npm install && npm run build'.",
+    )
+
+
+if __name__ == "__main__":
+    uvicorn.run("server:app", host="0.0.0.0", port=8000)

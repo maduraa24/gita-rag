@@ -1,0 +1,11 @@
+{
+  "skip_pages": [677, 821, 822],
+  "overrides": [
+    {
+      "chapter": 10,
+      "verse_start": 37,
+      "field": "translation",
+      "value": "Of the descendants of Vrsni I am Vasudeva, and of the Pandavas I am Arjuna. Of the sages I am Vyasa, and among great thinkers I am Usana."
+    }
+  ]
+}

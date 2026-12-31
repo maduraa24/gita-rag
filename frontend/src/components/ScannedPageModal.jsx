@@ -45,21 +45,21 @@ export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b1f3f]/75 p-3 backdrop-blur-sm sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6"
       onClick={onClose}
     >
       <div
-        className="gita-gradient gita-text-shadow flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border-2 border-[#ffd228] text-[#ffd228] shadow-2xl"
+        className="parchment-surface flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl text-[#3b2a1a] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ffd228]/70 bg-[#0b1f3f]/30 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#b8862f]/35 bg-[#f1e3c6]/90 px-4 py-3">
           <div>
-            <h3 className="font-heading text-base text-[#ffd228]">
+            <h3 className="font-heading text-lg font-bold text-[#6b1e1e]">
               {pageState.label} — Scanned 1972 Edition
             </h3>
             {info && (
-              <p className="text-xs text-[#ffd228]">
+              <p className="text-xs text-[#3b2a1a]/80">
                 Continuous page {info.page} ({info.pdf}, p. {info.pdf_page})
               </p>
             )}
@@ -69,47 +69,47 @@ export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
               type="button"
               disabled={!info?.has_prev || loading}
               onClick={() => onNavigate(pageState.page - 1)}
-              className="gita-text-shadow inline-flex items-center gap-1 rounded-lg border border-[#ffd228] bg-[#0b1f3f]/30 px-2.5 py-1.5 text-xs text-[#ffd228] transition hover:bg-[#0b1f3f]/50 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#b8862f]/50 bg-[#faf0da] px-2.5 py-1.5 text-xs font-medium text-[#6b1e1e] transition hover:border-[#b8862f] disabled:opacity-40"
             >
-              <ChevronLeft className="gita-icon-shadow h-4 w-4 text-[#ffd228]" />
+              <ChevronLeft className="h-4 w-4 text-[#b8862f]" />
               Prev
             </button>
             <button
               type="button"
               disabled={!info?.has_next || loading}
               onClick={() => onNavigate(pageState.page + 1)}
-              className="gita-text-shadow inline-flex items-center gap-1 rounded-lg border border-[#ffd228] bg-[#0b1f3f]/30 px-2.5 py-1.5 text-xs text-[#ffd228] transition hover:bg-[#0b1f3f]/50 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#b8862f]/50 bg-[#faf0da] px-2.5 py-1.5 text-xs font-medium text-[#6b1e1e] transition hover:border-[#b8862f] disabled:opacity-40"
             >
               Next
-              <ChevronRight className="gita-icon-shadow h-4 w-4 text-[#ffd228]" />
+              <ChevronRight className="h-4 w-4 text-[#b8862f]" />
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close scanned page viewer"
-              className="rounded-lg border border-[#ffd228] bg-[#0b1f3f]/30 p-1.5 text-[#ffd228] transition hover:bg-[#0b1f3f]/50"
+              className="rounded-lg border border-[#b8862f]/50 bg-[#faf0da] p-1.5 text-[#6b1e1e] transition hover:border-[#b8862f]"
             >
-              <X className="gita-icon-shadow h-4 w-4 text-[#ffd228]" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 text-center">
+        <div className="flex-1 overflow-y-auto bg-[#f7ebd4] p-4 text-center">
           {loading ? (
-            <div className="flex h-64 items-center justify-center gap-2 text-sm text-[#ffd228]">
-              <Loader2 className="gita-icon-shadow h-5 w-5 animate-spin text-[#ffd228]" />
+            <div className="flex h-64 items-center justify-center gap-2 text-sm text-[#3b2a1a]">
+              <Loader2 className="h-5 w-5 animate-spin text-[#b8862f]" />
               Rendering scanned page...
             </div>
           ) : error ? (
-            <div className="rounded-lg border border-[#ffd228] bg-[#0b1f3f]/30 p-4 text-sm text-[#ffd228]">
+            <div className="rounded-lg border border-[#b8862f]/45 bg-[#faf0da] p-4 text-sm text-[#6b1e1e]">
               {error}
             </div>
           ) : (
             <img
               src={`/api/page/${pageState.page}`}
               alt={`${pageState.label} scanned page ${pageState.page}`}
-              className="mx-auto max-w-full rounded-lg border border-[#ffd228] shadow-md"
+              className="mx-auto max-w-full rounded-lg border border-[#b8862f]/45 shadow-md"
             />
           )}
         </div>

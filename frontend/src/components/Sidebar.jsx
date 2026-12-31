@@ -19,27 +19,30 @@ export default function Sidebar({
   onCloseMobile
 }) {
   const content = (
-    <div className="gita-text-shadow flex h-full flex-col justify-between overflow-y-auto bg-transparent px-5 py-6 text-[#ffd228]">
+    <div className="flex h-full flex-col justify-between overflow-y-auto bg-[#f1e3c6] px-5 py-6 text-[#3b2a1a]">
       <div className="space-y-5">
         {/* Title & Description */}
         <div>
           <div className="flex items-center justify-between gap-2">
-            <h1 className="font-heading text-xl tracking-tight text-[#ffd228]">
-              Bhagavad-gita As It Is
+            <h1 className="font-heading text-[26px] font-bold leading-none tracking-tight text-[#6b1e1e]">
+              Gita Sarathi
             </h1>
             {onCloseMobile && (
               <button
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Close sidebar"
-                className="rounded-lg border border-[#ffd228] bg-[#0b1f3f]/25 p-1.5 text-[#ffd228] hover:bg-[#0b1f3f]/45 lg:hidden"
+                className="rounded-lg border border-[#b8862f]/50 bg-[#faf0da] p-1.5 text-[#6b1e1e] transition hover:border-[#b8862f] lg:hidden"
               >
-                <X className="gita-icon-shadow h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             )}
           </div>
-          <div className="mt-2 h-0.5 w-14 rounded-full bg-[#ffd228]" />
-          <p className="mt-3 text-sm leading-relaxed text-[#ffd228]">
+          <p className="mt-1 font-heading text-xs font-medium italic tracking-wide text-[#8b5e24]">
+            Bhagavad-gita As It Is
+          </p>
+          <div className="mt-2.5 h-px w-16 bg-[#b8862f]/75" />
+          <p className="mt-3 text-[13px] leading-relaxed text-[#3b2a1a]/90">
             Answers are based on Bhagavad-gita As It Is by His Divine Grace A.C. Bhaktivedanta
             Swami Prabhupada. Each answer cites the verses used and links to their pages in the
             scanned 1972 edition.
@@ -47,40 +50,40 @@ export default function Sidebar({
         </div>
 
         {/* Shloka of the Day */}
-        <div className="rounded-xl border border-[#ffd228] bg-[#0b1f3f]/20 p-4 shadow-sm backdrop-blur-[2px]">
-          <h2 className="font-heading flex items-center gap-1.5 text-xs tracking-wider text-[#ffd228] uppercase">
-            <Sparkles className="gita-icon-shadow h-3.5 w-3.5 text-[#ffd228]" />
-            SHLOKA OF THE DAY
+        <div className="rounded-xl border border-[#b8862f]/40 bg-[#faf0da]/80 p-4 shadow-[0_6px_20px_-14px_rgba(68,39,14,0.3)]">
+          <h2 className="font-heading flex items-center gap-1.5 text-sm font-bold tracking-wider text-[#6b1e1e] uppercase">
+            <Sparkles className="h-3.5 w-3.5 text-[#b8862f]" />
+            Shloka of the Day
           </h2>
           {shloka ? (
             <>
-              <div className="mt-1.5 text-sm font-bold text-[#ffd228]">
+              <div className="mt-1.5 text-xs font-semibold text-[#6b1e1e]">
                 {shloka.verse_start === shloka.verse_end
                   ? `Chapter ${shloka.chapter}, Verse ${shloka.verse_start}`
                   : `Chapter ${shloka.chapter}, Verses ${shloka.verse_start}–${shloka.verse_end}`}
               </div>
               {shloka.sanskrit_image && (
-                <div className="mt-2 rounded-lg border border-[#ffd228]/60 bg-[#0b1f3f]/20 p-2">
+                <div className="mt-2.5 rounded-lg border border-[#b8862f]/30 bg-[#f7ebd2] px-2.5 py-2">
                   <img
                     src={shloka.sanskrit_image}
                     alt={`Sanskrit Devanagari for ${shloka.label}`}
-                    className="gita-icon-shadow mx-auto max-h-28 w-auto object-contain"
+                    className="shloka-ink mx-auto max-h-24 w-auto object-contain"
                   />
                 </div>
               )}
-              <p className="mt-2 text-[15px] leading-relaxed text-[#ffd228]">
+              <p className="mt-2.5 text-[13px] leading-relaxed text-[#3b2a1a]">
                 {replaceBlessedLord(shloka.translation)}
               </p>
             </>
           ) : (
-            <p className="mt-1.5 text-xs text-[#ffd228]">Loading today&apos;s verse...</p>
+            <p className="mt-1.5 text-xs text-[#3b2a1a]/70">Loading today&apos;s verse...</p>
           )}
         </div>
 
         {/* Example Questions */}
         <div>
-          <h2 className="font-heading mb-2.5 flex items-center gap-1.5 text-xs tracking-wider text-[#ffd228] uppercase">
-            <BookOpen className="gita-icon-shadow h-3.5 w-3.5 text-[#ffd228]" />
+          <h2 className="font-heading mb-2.5 flex items-center gap-1.5 text-sm font-bold tracking-wider text-[#6b1e1e] uppercase">
+            <BookOpen className="h-3.5 w-3.5 text-[#b8862f]" />
             Example questions
           </h2>
           <div className="space-y-2">
@@ -93,7 +96,7 @@ export default function Sidebar({
                   onSelectExample(q);
                   if (onCloseMobile) onCloseMobile();
                 }}
-                className="gita-text-shadow w-full rounded-lg border border-[#ffd228] bg-[#0b1f3f]/20 px-3 py-2 text-left text-xs text-[#ffd228] transition hover:bg-[#0b1f3f]/40 disabled:opacity-50"
+                className="w-full rounded-lg border border-[#b8862f]/38 bg-[#faf0da]/75 px-3 py-2 text-left text-[12.5px] leading-snug text-[#3b2a1a] transition hover:border-[#b8862f] hover:bg-[#faf0da] disabled:opacity-50"
               >
                 {q}
               </button>
@@ -102,11 +105,22 @@ export default function Sidebar({
         </div>
 
         {/* Tip + Credits */}
-        <div className="space-y-2 border-t border-[#ffd228]/50 pt-4 text-xs text-[#ffd228]">
+        <div className="space-y-2 border-t border-[#b8862f]/30 pt-4 text-[12px] text-[#3b2a1a]/85">
           <p className="leading-relaxed">
-            <span className="font-heading">Tip:</span> Ask natural questions or look up a verse
-            directly (e.g., <code>BG 2.47</code>, <code>chapter 2 verse 47</code>, or{" "}
-            <code>1.17</code>).
+            <span className="font-semibold text-[#6b1e1e]">Tip:</span> Ask natural questions or
+            look up a verse directly (e.g.,{" "}
+            <code className="rounded bg-[#faf0da] px-1 py-0.5 text-[11px] text-[#6b1e1e]">
+              BG 2.47
+            </code>
+            ,{" "}
+            <code className="rounded bg-[#faf0da] px-1 py-0.5 text-[11px] text-[#6b1e1e]">
+              chapter 2 verse 47
+            </code>
+            , or{" "}
+            <code className="rounded bg-[#faf0da] px-1 py-0.5 text-[11px] text-[#6b1e1e]">
+              1.17
+            </code>
+            ).
           </p>
           <p className="pt-1 leading-relaxed">
             Made with devotion by Maduraa and Jashwanth
@@ -115,26 +129,26 @@ export default function Sidebar({
               href="https://github.com/maduraa24/gita-rag"
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-0.5 inline-flex items-center gap-1 text-[#ffd228] underline decoration-[#ffd228] underline-offset-2 hover:opacity-90"
+              className="mt-0.5 inline-flex items-center gap-1 font-medium text-[#6b1e1e] underline decoration-[#b8862f]/80 underline-offset-2 transition hover:text-[#8c2d2d]"
             >
               github.com/maduraa24/gita-rag
-              <ExternalLink className="gita-icon-shadow h-3 w-3 text-[#ffd228]" />
+              <ExternalLink className="h-3 w-3 text-[#b8862f]" />
             </a>
           </p>
         </div>
       </div>
 
       {/* Clear chat anchored at bottom */}
-      <div className="mt-6 border-t border-[#ffd228]/50 pt-4">
+      <div className="mt-6 border-t border-[#b8862f]/30 pt-4">
         <button
           type="button"
           onClick={() => {
             onClearChat();
             if (onCloseMobile) onCloseMobile();
           }}
-          className="gita-text-shadow flex w-full items-center justify-center gap-2 rounded-lg border-2 border-[#ffd228] bg-[#0b1f3f]/25 px-4 py-2 text-sm text-[#ffd228] transition hover:bg-[#0b1f3f]/45"
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#b8862f]/65 bg-[#faf0da] px-4 py-2 text-sm font-medium text-[#6b1e1e] shadow-sm transition hover:border-[#6b1e1e]/55 hover:bg-[#fff8ea]"
         >
-          <RotateCcw className="gita-icon-shadow h-4 w-4 text-[#ffd228]" />
+          <RotateCcw className="h-4 w-4 text-[#b8862f]" />
           Clear chat
         </button>
       </div>
@@ -143,8 +157,8 @@ export default function Sidebar({
 
   return (
     <>
-      {/* Desktop persistent sidebar */}
-      <aside className="relative z-20 hidden w-80 shrink-0 border-r border-[#ffd228]/70 bg-transparent lg:block">
+      {/* Desktop persistent sidebar: solid pastel sandalwood + soft gold divider */}
+      <aside className="sidebar-gold-divider relative z-20 hidden w-[300px] shrink-0 bg-[#f1e3c6] lg:block xl:w-[316px]">
         {content}
       </aside>
 
@@ -152,10 +166,10 @@ export default function Sidebar({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-[#0b1f3f]/70 backdrop-blur-xs"
+            className="fixed inset-0 bg-[#2b1d12]/45 backdrop-blur-[2px]"
             onClick={onCloseMobile}
           />
-          <aside className="gita-gradient relative z-50 h-full w-80 max-w-[85vw] border-r border-[#ffd228] shadow-2xl">
+          <aside className="sidebar-gold-divider relative z-50 h-full w-80 max-w-[86vw] bg-[#f1e3c6] shadow-2xl">
             {content}
           </aside>
         </div>

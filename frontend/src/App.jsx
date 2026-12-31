@@ -26,7 +26,7 @@ function FormattedText({ text }) {
   const cleaned = replaceBlessedLord(text || "");
   const paragraphs = cleaned.split(/\n{2,}/);
   return (
-    <div className="gita-text-shadow space-y-3 text-[16px] leading-relaxed text-[#ffd228]">
+    <div className="space-y-3 text-[15px] leading-[1.68] text-[#3b2a1a]">
       {paragraphs.map((para, pIdx) => {
         const lines = para.split("\n");
         return (
@@ -37,7 +37,7 @@ function FormattedText({ text }) {
                 <React.Fragment key={lIdx}>
                   {parts.map((part, idx) =>
                     part.startsWith("**") && part.endsWith("**") ? (
-                      <strong key={idx} className="font-heading tracking-wide text-[#ffd228]">
+                      <strong key={idx} className="font-semibold text-[#6b1e1e]">
                         {part.slice(2, -2)}
                       </strong>
                     ) : (
@@ -60,22 +60,22 @@ function SourcesAccordion({ sources, onOpenScan }) {
   if (!sources || sources.length === 0) return null;
 
   return (
-    <div className="mt-4 border-t border-[#ffd228]/50 pt-3">
+    <div className="mt-4 border-t border-[#b8862f]/30 pt-3">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="gita-text-shadow inline-flex items-center gap-1.5 text-sm text-[#ffd228] hover:opacity-85"
+        className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[#6b1e1e] transition hover:text-[#8d2d2d]"
       >
         {open ? (
-          <ChevronUp className="gita-icon-shadow h-4 w-4 text-[#ffd228]" />
+          <ChevronUp className="h-4 w-4 text-[#b8862f]" />
         ) : (
-          <ChevronDown className="gita-icon-shadow h-4 w-4 text-[#ffd228]" />
+          <ChevronDown className="h-4 w-4 text-[#b8862f]" />
         )}
         Sources ({sources.length} retrieved {sources.length === 1 ? "passage" : "passages"})
       </button>
 
       {open && (
-        <div className="mt-3 space-y-3">
+        <div className="mt-3 space-y-2.5">
           {sources.map((src, idx) => {
             const ps = src.pdf_page_start;
             const pe = src.pdf_page_end;
@@ -88,33 +88,34 @@ function SourcesAccordion({ sources, onOpenScan }) {
             return (
               <div
                 key={`${src.label}-${idx}`}
-                className="gita-text-shadow rounded-xl border border-[#ffd228] border-l-4 bg-[#0b1f3f]/25 p-3.5 text-[#ffd228]"
+                className="rounded-xl border border-[#b8862f]/38 border-l-[3px] border-l-[#b8862f] bg-[#f7ebd2]/75 p-3.5 text-[#3b2a1a]"
               >
-                <div className="font-heading text-sm text-[#ffd228]">
-                  {src.label} ({verseText}) &middot; {pageLabel}
+                <div className="font-heading text-[15px] font-bold text-[#6b1e1e]">
+                  {src.label}{" "}
+                  <span className="font-sans text-xs font-normal text-[#3b2a1a]/75">
+                    ({verseText}) &middot; {pageLabel}
+                  </span>
                 </div>
-                <p className="mt-1.5 text-[15px] leading-relaxed text-[#ffd228]">
-                  <strong className="font-heading text-xs uppercase tracking-wide text-[#ffd228]">
-                    Translation:{" "}
-                  </strong>
+                <p className="mt-1.5 text-[13.5px] leading-relaxed text-[#3b2a1a]">
+                  <strong className="font-semibold text-[#6b1e1e]">Translation: </strong>
                   {replaceBlessedLord(src.translation)}
                 </p>
                 {src.purport_excerpt ? (
-                  <p className="mt-1.5 text-xs leading-relaxed text-[#ffd228]">
-                    <strong className="font-heading text-[#ffd228]">Purport excerpt: </strong>
+                  <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#3b2a1a]/90">
+                    <strong className="font-semibold text-[#6b1e1e]">Purport excerpt: </strong>
                     {replaceBlessedLord(src.purport_excerpt)}
                   </p>
                 ) : (
-                  <p className="mt-1.5 text-xs italic text-[#ffd228]">
+                  <p className="mt-1.5 text-xs italic text-[#3b2a1a]/70">
                     No purport in the book for this verse.
                   </p>
                 )}
                 <button
                   type="button"
                   onClick={() => onOpenScan({ page: ps, label: src.label })}
-                  className="gita-text-shadow mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-[#ffd228] bg-[#0b1f3f]/30 px-3 py-1.5 text-xs text-[#ffd228] transition hover:bg-[#0b1f3f]/50"
+                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-[#b8862f]/55 bg-[#faf0da] px-3 py-1 text-xs font-medium text-[#6b1e1e] transition hover:border-[#b8862f] hover:bg-[#fff8ea]"
                 >
-                  <FileText className="gita-icon-shadow h-3.5 w-3.5 text-[#ffd228]" />
+                  <FileText className="h-3.5 w-3.5 text-[#b8862f]" />
                   View scanned page (p. {ps})
                 </button>
               </div>
@@ -220,10 +221,7 @@ export default function App() {
     <>
       {!introDone && <IntroOverlay onComplete={handleCompleteIntro} />}
 
-      <div className="gita-gradient relative flex h-screen w-full overflow-hidden text-[#ffd228]">
-        {/* Falling feathers & flowers IN FRONT of boxes and text on chat screen only */}
-        {introDone && <FallingFlora active={true} zIndexClass="z-40" />}
-
+      <div className="relative flex h-screen w-full overflow-hidden bg-[#f1e3c6] text-[#3b2a1a]">
         <Sidebar
           shloka={shloka}
           exampleQuestions={EXAMPLE_QUESTIONS}
@@ -235,111 +233,157 @@ export default function App() {
         />
 
         {/* Main Chat Area */}
-        <main className="relative z-10 flex min-w-0 flex-1 flex-col bg-transparent">
-          {/* Mobile top bar */}
-          <header className="gita-text-shadow flex items-center justify-between border-b border-[#ffd228]/70 bg-transparent px-4 py-3 lg:hidden">
+        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f6ead2]">
+          {/* DESKTOP: Living painting fills the entire main area, anchored bottom-right */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-0 hidden overflow-hidden lg:block"
+          >
+            <img
+              src="/assets/bg.png"
+              alt=""
+              className="sarathi-painting h-full w-full select-none"
+            />
+            <div className="sarathi-light absolute inset-0" />
+            <div className="sarathi-dust absolute inset-0" />
+            <div className="sarathi-vignette absolute inset-0" />
+          </div>
+
+          {/* Very few slow edge petals scoped strictly to the painting margins */}
+          {introDone && <FallingFlora active={true} zIndexClass="z-[5]" />}
+
+          {/* MOBILE: Compact sandalwood top header + painting top banner */}
+          <header className="relative z-20 flex shrink-0 items-center justify-between border-b border-[#b8862f]/40 bg-[#f1e3c6] px-4 py-2.5 lg:hidden">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
               aria-label="Open menu"
-              className="rounded-lg border border-[#ffd228] bg-[#0b1f3f]/25 px-2 py-1.5 text-[#ffd228]"
+              className="rounded-lg border border-[#b8862f]/50 bg-[#faf0da] p-1.5 text-[#6b1e1e]"
             >
-              <Menu className="gita-icon-shadow h-5 w-5 text-[#ffd228]" />
+              <Menu className="h-5 w-5" />
             </button>
-            <h1 className="font-heading text-base text-[#ffd228]">Bhagavad-gita As It Is</h1>
+            <h1 className="font-heading text-xl font-bold tracking-tight text-[#6b1e1e]">
+              Gita Sarathi
+            </h1>
             <div className="w-8" />
           </header>
 
-          {/* Messages scroll area */}
-          <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
-            <div className="mx-auto max-w-3xl space-y-5">
-              {messages.length === 0 ? (
-                <div className="gita-text-shadow p-4 sm:p-6">
-                  <h2 className="font-heading text-2xl text-[#ffd228] sm:text-3xl">
-                    Ask a question about Bhagavad-gita As It Is
-                  </h2>
-                  <p className="mt-2 text-base text-[#ffd228]">
-                    Explore verses, purports, and life teachings grounded in the 1972 edition.
-                  </p>
-                  <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {EXAMPLE_QUESTIONS.map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        disabled={isLoading}
-                        onClick={() => submitQuestion(q)}
-                        className="gita-text-shadow rounded-xl border border-[#ffd228] bg-[#0b1f3f]/20 p-4 text-left text-sm text-[#ffd228] transition hover:bg-[#0b1f3f]/40"
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                messages.map((msg, idx) => (
-                  <div
-                    key={idx}
-                    className={`rounded-2xl border border-[#ffd228] bg-[#0b1f3f]/25 px-5 py-4 backdrop-blur-[2px] ${
-                      msg.role === "user" ? "ml-auto max-w-[85%]" : ""
-                    }`}
-                  >
-                    <div className="mb-2 flex items-center gap-2.5">
-                      {msg.role === "assistant" && (
-                        <img
-                          src="/assets/krishna_avatar.png"
-                          alt="Krishna"
-                          className="h-8 w-8 rounded-full border border-[#ffd228] object-cover"
-                        />
-                      )}
-                      <h3 className="font-heading gita-text-shadow text-xs tracking-wider text-[#ffd228] uppercase">
-                        {msg.role === "user" ? "You" : "Bhagavad-gita As It Is"}
-                      </h3>
-                    </div>
-                    <FormattedText text={msg.content} />
-                    {msg.role === "assistant" && (
-                      <SourcesAccordion sources={msg.sources} onOpenScan={setOpenScan} />
-                    )}
-                  </div>
-                ))
-              )}
-
-              {isLoading && (
-                <div className="gita-text-shadow flex items-center gap-2.5 rounded-2xl border border-[#ffd228] bg-[#0b1f3f]/25 px-5 py-4 text-sm text-[#ffd228]">
-                  <Loader2 className="gita-icon-shadow h-4 w-4 animate-spin text-[#ffd228]" />
-                  Searching Bhagavad-gita As It Is and preparing your answer...
-                </div>
-              )}
-
-              <div ref={bottomRef} />
-            </div>
+          <div
+            aria-hidden="true"
+            className="relative z-0 h-[215px] w-full shrink-0 overflow-hidden sm:h-[265px] lg:hidden"
+          >
+            <img
+              src="/assets/bg.png"
+              alt=""
+              className="sarathi-painting-banner h-full w-full select-none"
+            />
+            <div className="sarathi-banner-fade absolute inset-0" />
           </div>
 
-          {/* Input Bar */}
-          <div className="border-t border-[#ffd228]/50 bg-transparent px-4 py-4 sm:px-8">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                submitQuestion();
-              }}
-              className="mx-auto flex max-w-3xl items-center gap-2 rounded-2xl border-[2px] border-[#ffd228] bg-[#0b1f3f]/30 px-4 py-2 backdrop-blur-[2px]"
+          {/* Chat Column: anchored left/center on desktop (max-width 680px), leaving the chariot clear */}
+          <div className="relative z-10 flex min-h-0 flex-1 flex-col">
+            {/* Full-width scroll container so the scrollbar sits cleanly at the outer edge, not in the middle of the painting */}
+            <div
+              className={`flex-1 overflow-y-auto px-4 pb-4 pt-3 sm:px-6 lg:pl-12 lg:pr-10 lg:pt-8 xl:pl-14 ${
+                messages.length > 0 ? "messages-scroll-mask" : ""
+              }`}
             >
-              <input
-                type="text"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask a question or enter a verse (e.g. BG 2.47)..."
-                disabled={isLoading}
-                className="gita-text-shadow min-w-0 flex-1 bg-transparent py-1.5 text-[15px] text-[#ffd228] placeholder-[#ffd228]/80 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={isLoading || !input.trim()}
-                aria-label="Send question"
-                className="inline-flex items-center justify-center rounded-xl border border-[#ffd228] bg-[#0b1f3f]/50 p-2.5 text-[#ffd228] transition hover:bg-[#0b1f3f]/75 disabled:opacity-40"
+              <div className="w-full max-w-[680px] lg:max-w-[540px] xl:max-w-[680px]">
+                {messages.length === 0 ? (
+                  <div className="flex flex-col items-start pt-1 lg:pt-8">
+                    <div className="parchment-surface w-full max-w-[520px] rounded-[24px] px-6 py-5 sm:px-7 sm:py-6">
+                      <h2 className="font-heading text-3xl font-bold tracking-tight text-[#6b1e1e] sm:text-[34px]">
+                        Gita Sarathi
+                      </h2>
+                      <p className="mt-1 text-[15px] text-[#3b2a1a]/90">
+                        Ask, and let the Gita guide you
+                      </p>
+                      <div className="mt-3.5 h-px w-12 bg-[#b8862f]/65" />
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        {EXAMPLE_QUESTIONS.map((q) => (
+                          <button
+                            key={q}
+                            type="button"
+                            disabled={isLoading}
+                            onClick={() => submitQuestion(q)}
+                            className="parchment-chip rounded-full px-3.5 py-1.5 text-left text-[12.5px] font-medium text-[#3b2a1a] disabled:opacity-50"
+                          >
+                            {q}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-4 pt-4">
+                    {messages.map((msg, idx) => (
+                      <div
+                        key={idx}
+                        className={`rounded-[22px] px-5 py-4 ${
+                          msg.role === "user"
+                            ? "parchment-surface-user ml-auto max-w-[86%]"
+                            : "parchment-surface"
+                        }`}
+                      >
+                        <div className="mb-2 flex items-center gap-2.5">
+                          {msg.role === "assistant" && (
+                            <img
+                              src="/assets/krishna_avatar.png"
+                              alt="Krishna"
+                              className="h-8 w-8 rounded-full border border-[#b8862f]/80 object-cover shadow-sm"
+                            />
+                          )}
+                          <h3 className="font-heading text-sm font-bold tracking-wider text-[#6b1e1e] uppercase">
+                            {msg.role === "user" ? "You" : "Gita Sarathi"}
+                          </h3>
+                        </div>
+                        <FormattedText text={msg.content} />
+                        {msg.role === "assistant" && (
+                          <SourcesAccordion sources={msg.sources} onOpenScan={setOpenScan} />
+                        )}
+                      </div>
+                    ))}
+
+                    {isLoading && (
+                      <div className="parchment-surface inline-flex items-center gap-2.5 rounded-full px-5 py-2.5 text-sm text-[#3b2a1a]">
+                        <Loader2 className="h-4 w-4 animate-spin text-[#b8862f]" />
+                        Seeking guidance from Bhagavad-gita As It Is...
+                      </div>
+                    )}
+
+                    <div ref={bottomRef} />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Rounded parchment input bar at bottom of the column */}
+            <div className="shrink-0 px-4 pb-5 pt-2 sm:px-6 lg:pl-12 lg:pr-10 lg:pb-6 xl:pl-14">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitQuestion();
+                }}
+                className="parchment-surface flex w-full max-w-[680px] items-center gap-2 rounded-full py-1.5 pl-5 pr-2 lg:max-w-[540px] xl:max-w-[680px]"
               >
-                <Send className="gita-icon-shadow h-4 w-4 text-[#ffd228]" />
-              </button>
-            </form>
+                <input
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  placeholder="Ask a question or verse (e.g. BG 2.47)"
+                  disabled={isLoading}
+                  className="min-w-0 flex-1 bg-transparent py-2 text-[14px] text-[#3b2a1a] placeholder-[#3b2a1a]/55 focus:outline-none sm:text-[14.5px]"
+                />
+                <button
+                  type="submit"
+                  disabled={isLoading || !input.trim()}
+                  aria-label="Send question"
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#6b1e1e] text-[#faf0da] shadow-sm transition hover:bg-[#822626] disabled:opacity-40"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              </form>
+            </div>
           </div>
         </main>
       </div>

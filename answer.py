@@ -82,6 +82,42 @@ _CLIENT_CACHE: dict = {}
 _DATA_CACHE: dict = {}
 
 
+_QUERY_FILLER_WORDS = {
+    "a", "an", "and", "or", "but", "the", "is", "are", "was", "were", "be", "been",
+    "what", "who", "when", "where", "why", "how", "which", "does", "do", "did",
+    "can", "could", "should", "would", "will", "about", "with", "from", "for", "of",
+    "in", "on", "at", "to", "by", "into", "onto", "as", "if", "that", "this", "these",
+    "those", "it", "its", "have", "has", "had", "chapter", "chapters", "verse", "verses",
+    "shloka", "shlokas", "sloka", "slokas", "line", "lines", "meaning", "meanings",
+    "mean", "means", "explain", "explained", "explanation", "tell", "show", "give",
+    "find", "read", "translate", "translation", "purport", "commentary", "sanskrit",
+    "english", "letter", "letters", "roman", "transliteration", "word", "words",
+    "please", "gita", "bhagavad", "bg", "book", "many", "there", "here", "more",
+    "full", "whole", "your", "my", "our", "their", "you", "me", "i", "we", "they",
+    "he", "she", "say", "says", "said", "quote", "quoted", "check", "look", "up",
+    "search", "also", "only", "just", "like", "called", "named", "does", "really",
+}
+
+
+def _trigrams(s: str) -> set[str]:
+    if len(s) < 3:
+        return {s} if s else set()
+    return {s[i : i + 3] for i in range(len(s) - 2)}
+
+
+def _wfw_headwords(wfw: str) -> str:
+    """Extract only the Sanskrit headwords before em-dashes in word-for-word text (fallback)."""
+    if not wfw:
+        return ""
+    heads = []
+    for chunk in wfw.split(";"):
+        if "—" in chunk:
+            heads.append(chunk.split("—", 1)[0].strip())
+        elif "–" in chunk:
+            heads.append(chunk.split("–", 1)[0].strip())
+    return " ".join(heads)
+
+
 def _load_aux_data() -> dict:
     if _DATA_CACHE:
         return _DATA_CACHE
@@ -89,15 +125,24 @@ def _load_aux_data() -> dict:
     translit = json.loads(TRANSLIT_PATH.read_text(encoding="utf-8")) if TRANSLIT_PATH.is_file() else {}
     printed_pages = json.loads(PRINTED_PAGES_PATH.read_text(encoding="utf-8")) if PRINTED_PAGES_PATH.is_file() else {}
 
-    # Precompute phonetic canonical form for every verse's transliteration lines
+    # Precompute space/hyphen-stripped phonetic canonical form for every verse
     translit_index = []
     for key, info in translit.items():
         tl = (info.get("transliteration") or "").strip()
-        if not tl:
+        tl_status = info.get("transliteration_status", "missing")
+        canon_full = canonical_sanskrit(tl) if tl else ""
+        # Use word-for-word Sanskrit headwords too if transliteration is missing or doubtful
+        canon_wfw = ""
+        if tl_status != "ok" or len(canon_full) < 20:
+            canon_wfw = canonical_sanskrit(_wfw_headwords(info.get("word_for_word", "")))
+        if not canon_full and not canon_wfw:
             continue
-        canon_full = canonical_sanskrit(tl)
-        canon_words = canon_full.split()
-        translit_index.append((key, info, canon_full, canon_words))
+        entries = []
+        if canon_full:
+            entries.append((canon_full, _trigrams(canon_full)))
+        if canon_wfw:
+            entries.append((canon_wfw, _trigrams(canon_wfw)))
+        translit_index.append((key, info, entries))
 
     _DATA_CACHE.update({
         "book_info": book_info,
@@ -115,12 +160,12 @@ def _printed_page(pdf_page: int | None) -> str | None:
 
 
 def canonical_sanskrit(text: str) -> str:
-    """Fold diacritics and common spelling mistakes (dh/d, th/t, sh/s, v/w, doubled vowels)."""
+    """Fold diacritics, ignore spaces/hyphens/punctuation, and tolerate spelling mistakes."""
     decomposed = unicodedata.normalize("NFKD", text)
     s = "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
-    # Replace punctuation/hyphens with spaces
-    s = re.sub(r"[^a-z0-9\s]", " ", s)
-    # Remove common aspirated/sibilant/glide ambiguities
+    # Ignore ALL spaces, hyphens, and punctuation when comparing
+    s = re.sub(r"[^a-z0-9]", "", s)
+    # Remove common aspirated/sibilant/glide/vowel ambiguities
     s = s.replace("w", "v")
     s = s.replace("sh", "s")
     s = s.replace("ch", "c")
@@ -128,67 +173,140 @@ def canonical_sanskrit(text: str) -> str:
     s = s.replace("ee", "i").replace("oo", "u").replace("aa", "a")
     s = s.replace("ri", "r").replace("m", "n")
     s = re.sub(r"(.)\1+", r"\1", s)  # collapse accidental double letters
-    return re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _extract_sanskrit_candidates(query: str) -> list[tuple[str, str]]:
+    """Extract candidate (raw_span, canonical_str) phrases, tolerating extra English words."""
+    candidates: list[tuple[str, str]] = []
+    seen_canon: set[str] = set()
+
+    def _add(raw_span: str, require_multi_or_long: bool = True) -> None:
+        raw_span = raw_span.strip()
+        if not raw_span:
+            return
+        tokens = re.findall(r"[^\W\d_]+", raw_span, re.UNICODE)
+        if not tokens:
+            return
+        canon = canonical_sanskrit(raw_span)
+        if len(canon) < 10:
+            return
+        if require_multi_or_long and len(tokens) == 1 and len(canon) < 14:
+            return
+        if canon not in seen_canon:
+            seen_canon.add(canon)
+            candidates.append((raw_span, canon))
+
+    # 1. Explicit quoted spans (if any)
+    for m in re.finditer(r'["“\']([^"”\'\n]{8,})["”\']', query):
+        _add(m.group(1), require_multi_or_long=True)
+
+    # 2. Contiguous runs of non-filler words (keep hyphens joined inside words)
+    # Split on clause punctuation first so "explain this verse: yada yada hi dharmasya" stays crisp
+    for clause in re.split(r"[,:;?!.]+", query):
+        words = re.findall(r"[^\W\d_]+(?:[-–’'][^\W\d_]+)*", clause, re.UNICODE)
+        run: list[str] = []
+        for w in words:
+            base_low = unicodedata.normalize("NFKD", w)
+            base_low = "".join(c for c in base_low if not unicodedata.combining(c)).lower()
+            base_alpha = re.sub(r"[^a-z]", "", base_low)
+            if base_alpha in _QUERY_FILLER_WORDS:
+                if run:
+                    _add(" ".join(run), require_multi_or_long=True)
+                    run = []
+            else:
+                run.append(w)
+        if run:
+            _add(" ".join(run), require_multi_or_long=True)
+
+    # 3. Also consider whole query if most tokens are non-filler (preserves Sanskrit words like "hi", "na", "sa", "as" inside a line)
+    all_words = re.findall(r"[^\W\d_]+(?:[-–’'][^\W\d_]+)*", query, re.UNICODE)
+    if len(all_words) >= 2:
+        filler_count = sum(
+            1
+            for w in all_words
+            if re.sub(r"[^a-z]", "", "".join(c for c in unicodedata.normalize("NFKD", w) if not unicodedata.combining(c)).lower())
+            in _QUERY_FILLER_WORDS
+        )
+        if filler_count <= len(all_words) // 2:
+            _add(" ".join(all_words), require_multi_or_long=True)
+
+    return candidates
+
+
+def _score_canon_against_target(q_canon: str, q_tris: set[str], target: str, target_tris: set[str]) -> float:
+    """Fast space/hyphen-insensitive sliding-window fuzzy match score in [0, 1]."""
+    if not q_canon or not target:
+        return 0.0
+    if q_canon in target:
+        return 1.0
+    q_len = len(q_canon)
+    t_len = len(target)
+    if t_len <= q_len + 4:
+        return difflib.SequenceMatcher(None, q_canon, target).ratio()
+
+    # Quick trigram overlap prefilter
+    overlap = len(q_tris & target_tris)
+    if overlap < max(2, len(q_tris) // 4):
+        return 0.0
+
+    # Anchor candidate start offsets using matching 3-grams
+    anchor_starts: set[int] = set()
+    for i in range(0, q_len - 2, max(1, (q_len - 2) // 6)):
+        tri = q_canon[i : i + 3]
+        pos = target.find(tri)
+        while pos != -1:
+            start = max(0, pos - i)
+            if start + min(q_len, t_len) <= t_len + 2:
+                anchor_starts.add(start)
+            pos = target.find(tri, pos + 1)
+
+    if not anchor_starts:
+        return 0.0
+
+    best = 0.0
+    for start in sorted(anchor_starts)[:20]:
+        end = min(t_len, start + q_len)
+        window = target[start:end]
+        if abs(len(window) - q_len) > max(4, int(q_len * 0.25)):
+            continue
+        score = difflib.SequenceMatcher(None, q_canon, window).ratio()
+        if score > best:
+            best = score
+            if best >= 0.99:
+                break
+        # Also allow slightly shorter/longer window for 1-2 char insertions/deletions
+        if start + q_len + 2 <= t_len:
+            s2 = difflib.SequenceMatcher(None, q_canon, target[start : start + q_len + 2]).ratio()
+            if s2 > best:
+                best = s2
+    return best
 
 
 def match_sanskrit_line(query: str) -> tuple[dict | None, float]:
-    """Fuzzy-match a Romanized Sanskrit query against data/translit.json."""
-    q_clean = query.strip()
-    # Skip obvious pure-English questions or very short tokens
-    q_words_raw = re.findall(r"[A-Za-z]+", q_clean.lower())
-    if len(q_words_raw) < 2:
-        return None, 0.0
-    english_stops = {
-        "the", "is", "are", "was", "were", "what", "who", "when", "where", "why", "how",
-        "does", "do", "did", "can", "could", "should", "would", "about", "with", "from",
-        "that", "this", "have", "has", "won", "chapter", "verse", "meaning", "explain",
-        "tell", "show", "give", "please", "gita", "book", "many", "there", "your", "my",
-    }
-    eng_hits = sum(1 for w in q_words_raw if w in english_stops)
-    # Strip trailing/leading request phrases if user said "meaning of yada yada hi dharmasya"
-    if eng_hits >= max(2, len(q_words_raw) // 2 + 1) and len(q_words_raw) >= 4:
-        # Still allow matching if there's a quoted phrase
-        q_m = re.search(r'["“\']([^"”\'\n]{8,})["”\']', q_clean)
-        if q_m:
-            q_clean = q_m.group(1)
-        else:
-            return None, 0.0
-
-    q_canon = canonical_sanskrit(q_clean)
-    q_tokens = [t for t in q_canon.split() if len(t) >= 2]
-    if len(q_tokens) < 2 or len(q_canon) < 8:
+    """Fuzzy-match any part/line of a Romanized Sanskrit verse, ignoring spaces, hyphens, and extra words."""
+    candidates = _extract_sanskrit_candidates(query)
+    if not candidates:
         return None, 0.0
 
     aux = _load_aux_data()
     best_info = None
     best_score = 0.0
-    n_q = len(q_tokens)
 
-    for _, info, canon_full, canon_words in aux["translit_index"]:
-        if not canon_words:
-            continue
-        # Quick token overlap filter for speed
-        if n_q <= len(canon_words):
-            win_len = n_q
-            # Compare sliding window of same word count for high precision on partial lines
-            for start in range(0, len(canon_words) - win_len + 1):
-                window = " ".join(canon_words[start : start + win_len])
-                # Fast length check before SequenceMatcher
-                if abs(len(window) - len(q_canon)) > max(6, len(q_canon) * 0.45):
-                    continue
-                score = difflib.SequenceMatcher(None, q_canon, window).ratio()
+    for _, q_canon in candidates:
+        q_tris = _trigrams(q_canon)
+        for _, info, entries in aux["translit_index"]:
+            for target, target_tris in entries:
+                score = _score_canon_against_target(q_canon, q_tris, target, target_tris)
                 if score > best_score:
                     best_score = score
                     best_info = info
-        else:
-            score = difflib.SequenceMatcher(None, q_canon, canon_full).ratio()
-            if score > best_score:
-                best_score = score
-                best_info = info
+                    if best_score == 1.0:
+                        return best_info, 1.0
 
-    if best_info is not None and best_score >= 0.78:
+    if best_info is not None and best_score >= 0.82:
         return best_info, round(best_score, 4)
-    return None, best_score
+    return None, round(best_score, 4)
 
 
 def _get_client_and_model() -> tuple[genai.Client, str]:
@@ -772,6 +890,148 @@ def _build_sources(retrieved: dict) -> list[dict]:
     return sources
 
 
+def _explain_direct_verse(
+    question: str,
+    ch: int,
+    v: int,
+    requested_parts: set[str],
+    match_note: str = "",
+    history: list[dict] | None = None,
+) -> dict:
+    """Fetch an exact matched verse directly from data/verses.jsonl and explain it with Gemini."""
+    res = retriever._load_resources()
+    aux = _load_aux_data()
+    rec = None
+    matched_key = None
+    for key, r in sorted(res["verse_by_key"].items()):
+        rc, vs, ve = key
+        if rc == ch and vs <= v <= ve:
+            rec = r
+            matched_key = key
+            break
+
+    if rec is None or matched_key is None:
+        return {
+            "question": question,
+            "rewritten_query": question,
+            "route": "a",
+            "answer": f"Could not find BG {ch}.{v} in `data/verses.jsonl`.",
+            "retrieved_verses": [],
+            "sources": [],
+            "quoted_verses": [],
+            "unverified_citations": [],
+            "unverified_quotes": [],
+            "retrieval_mode": "direct",
+            "error": None,
+            "is_busy": False,
+        }
+
+    _, vs, ve = matched_key
+    label_num = f"{ch}.{vs}" if vs == ve else f"{ch}.{vs}-{ve}"
+    label = f"BG {label_num}"
+    tl_info = aux["translit"].get(label_num, {})
+    ps, pe = rec["pdf_page_start"], rec["pdf_page_end"]
+    pr_s, pr_e = _printed_page(ps), _printed_page(pe)
+
+    purport_text = (rec.get("purport") or "").strip()
+    retrieved_verse = {
+        "label": label_num,
+        "chapter": ch,
+        "verse_start": vs,
+        "verse_end": ve,
+        "pdf_page_start": ps,
+        "pdf_page_end": pe,
+        "translation": rec.get("translation", ""),
+        "purport_chunks": [purport_text] if purport_text else [],
+        "signals": ["direct"],
+        "rerank_score": None,
+    }
+    retrieved = {"mode": "direct_explain", "verses": [retrieved_verse]}
+    context = _build_context(retrieved)
+
+    hist_text = _format_history(history)
+    prompt_parts = []
+    if hist_text:
+        prompt_parts.append(f"Conversation history:\n{hist_text}")
+    prompt_parts.append(f"Retrieved passages:\n{context}")
+    prompt_parts.append(
+        f"User question: {question}\n"
+        f"(This question matched {label} directly. Explain {label} clearly using ONLY the passage above.)"
+    )
+    prompt = "\n\n".join(prompt_parts)
+
+    is_busy = False
+    try:
+        answer_text = _call_gemini(prompt, system_instruction=_ANSWER_SYSTEM, temperature=TEMPERATURE)
+        api_error = None
+    except RuntimeError as exc:
+        api_error = str(exc)
+        is_busy = _is_retryable_error(exc)
+        answer_text = (
+            "Gemini is temporarily busy or rate-limited right now. "
+            "Please wait a few seconds and try your question again."
+            if is_busy
+            else f"I could not reach the Gemini model right now. Please try again shortly.\n\nDetails: {exc}"
+        )
+
+    quoted_verses, unverified = verify_citations(answer_text, [retrieved_verse])
+    unverified_quotes = [] if api_error else verify_quotes(answer_text, [retrieved_verse])
+
+    warnings = []
+    if unverified:
+        warnings.append("Unverified citations (not in retrieved passages): " + ", ".join(unverified))
+    if unverified_quotes:
+        short_list = "; ".join(f'"{q[:80]}..."' if len(q) > 80 else f'"{q}"' for q in unverified_quotes)
+        warnings.append("Quote check warning (not found verbatim in retrieved passages): " + short_list)
+    if warnings:
+        answer_text += "\n\n[" + " | ".join(warnings) + "]"
+
+    if match_note and not api_error:
+        answer_text = f"_{match_note}_\n\n{answer_text}"
+
+    # Attach verse_detail so the UI still displays the View scanned page button (and crop if requested)
+    detail_payload = {
+        "label": label,
+        "chapter": ch,
+        "verse_start": vs,
+        "verse_end": ve,
+        "pdf_page_start": ps,
+        "pdf_page_end": pe,
+        "printed_page_start": pr_s,
+        "printed_page_end": pr_e,
+        "requested_parts": sorted(requested_parts),
+        "crop_file": tl_info.get("crop_file"),
+        "crop_status": tl_info.get("crop_status", "missing"),
+        "transliteration": tl_info.get("transliteration", ""),
+        "transliteration_status": tl_info.get("transliteration_status", "missing"),
+        "word_for_word": tl_info.get("word_for_word", ""),
+        "word_for_word_status": tl_info.get("word_for_word_status", "missing"),
+        "translation": rec.get("translation", ""),
+        "purport": purport_text,
+    }
+
+    return {
+        "question": question,
+        "rewritten_query": label,
+        "route": "a",
+        "answer": answer_text,
+        "retrieved_verses": [label_num],
+        "sources": _build_sources(retrieved),
+        "verse_detail": detail_payload,
+        "quoted_verses": quoted_verses or [{
+            "label": label,
+            "pdf_page_start": ps,
+            "pdf_page_end": pe,
+            "translation": rec["translation"],
+        }],
+        "unverified_citations": unverified,
+        "unverified_quotes": unverified_quotes,
+        "retrieval_mode": "direct_explain",
+        "error": api_error,
+        "is_busy": is_busy,
+    }
+
+
 def answer_question(question: str, history: list[dict] | None = None) -> dict:
     """Route FIRST -> handle direct/facts/unrelated -> otherwise hybrid RAG + verification."""
     route, meta = route_question(question, history=history)
@@ -803,13 +1063,14 @@ def answer_question(question: str, history: list[dict] | None = None) -> dict:
         note = ""
         if meta.get("kind") == "sanskrit":
             note = f"Matched Sanskrit line to {meta['label']} (similarity {meta['score']:.2f})."
-        # If user asked for full purport explanation along with a verse number, still let RAG handle purport
+        # When user asks to explain a matched verse, fetch that EXACT verse directly and explain it
         if "purport" in req_parts and not (req_parts & {"sanskrit", "transliteration", "word_for_word"}):
-            pass
-        else:
-            return _build_verse_detail_response(
-                question, meta["chapter"], meta["verse"], req_parts, match_note=note
+            return _explain_direct_verse(
+                question, meta["chapter"], meta["verse"], req_parts, match_note=note, history=history
             )
+        return _build_verse_detail_response(
+            question, meta["chapter"], meta["verse"], req_parts, match_note=note
+        )
 
     # Route (c): Gita teachings / story / life problems / follow-ups -> hybrid RAG
     rewritten = rewrite_query(question, history=history)

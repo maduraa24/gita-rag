@@ -45,8 +45,8 @@ def is_devanagari_noise_line(line: str) -> bool:
     upper_ratio = sum(1 for c in letters if c.isupper()) / len(letters)
     if upper_ratio >= 0.45 and len(letters) >= 4:
         return True
-    # Pure short ASCII noise tokens with digits/symbols (e.g. "° ow AD Qu", "l", "11")
-    if len(s) <= 4 and not s.isalpha():
+    # Pure short ASCII noise tokens (e.g. "l", "iN", "LN", "° ow AD Qu", "11")
+    if len(s) <= 2 or (len(s) <= 4 and not s.isalpha()):
         return True
     return False
 
@@ -79,55 +79,72 @@ def is_prose_translation_para(para: str) -> bool:
     return False
 
 
+def is_word_for_word_line(line: str) -> bool:
+    """True if an individual OCR line starts or continues the word-for-word synonym gloss."""
+    s = line.strip()
+    if not s:
+        return False
+    if EM_PAIR_RE.search(s):
+        return True
+    if s.count(";") >= 2:
+        return True
+    if re.search(r"[—–]", s) and (";" in s or "-" in s):
+        return True
+    return False
+
+
 def split_sanskrit_buffer(sanskrit_lines: list[str], saw_trans_heading: bool) -> tuple[str, str, str, str]:
-    """Split a verse's pre-TRANSLATION OCR lines into (transliteration, t_status, word_for_word, w_status)."""
+    """Split a verse's pre-TRANSLATION OCR lines line-by-line into (transliteration, t_status, word_for_word, w_status)."""
     paras = book_parser.split_into_paragraphs(sanskrit_lines)
     # Remove trailing prose translation paragraphs when TRANSLATION heading was absent
     if not saw_trans_heading:
         while paras and is_prose_translation_para(paras[-1]):
             paras.pop()
 
-    # Locate the first word-for-word paragraph
-    wfw_start = None
-    for idx, p in enumerate(paras):
-        if is_word_for_word_para(p):
-            wfw_start = idx
+    # Flatten back with blank-line markers so we can split strictly at the FIRST word-for-word LINE
+    # (critical when OCR has no blank line between transliteration and synonyms, e.g. BG 4.8!)
+    flat_lines: list[str] = []
+    for p_idx, p in enumerate(paras):
+        if p_idx > 0:
+            flat_lines.append("")
+        flat_lines.extend(l.strip() for l in p.splitlines() if l.strip())
+
+    wfw_line_idx = None
+    for idx, line in enumerate(flat_lines):
+        if line and is_word_for_word_line(line):
+            wfw_line_idx = idx
             break
 
-    if wfw_start is not None:
-        pre_paras = paras[:wfw_start]
-        wfw_paras = paras[wfw_start:]
+    if wfw_line_idx is not None:
+        pre_lines = flat_lines[:wfw_line_idx]
+        wfw_lines = flat_lines[wfw_line_idx:]
     else:
-        pre_paras = paras
-        wfw_paras = []
+        pre_lines = flat_lines
+        wfw_lines = []
 
-    # From pre_paras, strip garbled Devanagari lines at the start
+    # From pre_lines, strip garbled Devanagari lines at the start
     translit_lines: list[str] = []
     started_translit = False
-    for p in pre_paras:
-        p_lines = [l.strip() for l in p.splitlines() if l.strip()]
-        kept = []
-        for l in p_lines:
-            if not started_translit and is_devanagari_noise_line(l):
-                continue
-            if started_translit and is_devanagari_noise_line(l):
-                # Some OCR pages put a tiny stray line between two verse halves; skip pure symbol noise
-                if len(re.findall(r"[a-z]", l)) <= 1:
-                    continue
-            started_translit = True
-            kept.append(l)
-        if kept:
-            if translit_lines:
+    for l in pre_lines:
+        if not l:
+            if started_translit and translit_lines and translit_lines[-1] != "":
                 translit_lines.append("")
-            translit_lines.extend(kept)
+            continue
+        if not started_translit and is_devanagari_noise_line(l):
+            continue
+        if started_translit and is_devanagari_noise_line(l):
+            if len(re.findall(r"[a-z]", l)) <= 1:
+                continue
+        started_translit = True
+        translit_lines.append(l)
+    while translit_lines and translit_lines[-1] == "":
+        translit_lines.pop()
 
     translit = "\n".join(translit_lines).strip()
-    wfw_clean = []
-    for p in wfw_paras:
-        lines = [l.strip() for l in p.splitlines() if l.strip()]
-        if lines:
-            wfw_clean.append(" ".join(lines))
-    word_for_word = "\n\n".join(wfw_clean).strip()
+
+    wfw_paras = book_parser.split_into_paragraphs(wfw_lines)
+    wfw_clean = [" ".join(l.strip() for l in p.splitlines() if l.strip()) for p in wfw_paras]
+    word_for_word = "\n\n".join(p for p in wfw_clean if p).strip()
 
     # Honest quality flags
     if not translit:

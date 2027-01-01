@@ -1,10 +1,13 @@
-"""Grounded Bhagavad-gita Q&A using search.py + google-genai (GEMINI_MODEL from .env)."""
+"""Grounded Bhagavad-gita Q&A with question router, Sanskrit matcher, verse details, and book facts."""
 
 import argparse
+import difflib
+import json
 import os
 from pathlib import Path
 import re
 import time
+import unicodedata
 
 from dotenv import load_dotenv
 from google import genai
@@ -12,29 +15,48 @@ from google.genai import types
 
 import search as retriever
 
+BASE_DIR = Path(__file__).resolve().parent
+BOOK_INFO_PATH = BASE_DIR / "data" / "book_info.json"
+TRANSLIT_PATH = BASE_DIR / "data" / "translit.json"
+PRINTED_PAGES_PATH = BASE_DIR / "data" / "printed_pages.json"
+
 TEMPERATURE = 0.2
 MAX_RETRIES = 4
 BASE_BACKOFF_S = 2.0
+
+UNRELATED_REPLY = (
+    "Hare Krishna! I am built only on Bhagavad-gita As It Is, "
+    "so I can answer only questions about it."
+)
 
 _CITE_RE = re.compile(r"\bBG\s+(\d{1,2})\.(\d{1,2})(?:\s*[-–—]\s*(\d{1,2}))?\b", re.IGNORECASE)
 _CURLY_QUOTE_RE = re.compile(r"“([^”\n]+)”")
 _HYPHEN_BREAK_RE = re.compile(r"([A-Za-z]+)-\s+([a-z]+)")
 
+_ROUTER_SYSTEM = (
+    "You classify user questions for a Bhagavad-gita As It Is chatbot into exactly ONE letter.\n"
+    "Use the conversation history to resolve follow-ups (like 'explain that more', 'give its sanskrit', 'what do those words mean?').\n"
+    "Categories:\n"
+    "a = asking for a specific verse by number OR quoting a Sanskrit line\n"
+    "b = book metadata/facts: chapter names/titles, how many chapters or verses, list of chapters, who speaks in the Gita\n"
+    "c = question about the Gita's teachings, philosophy, story (including Kurukshetra war, Mahabharata, Pandavas, Kauravas, Krishna, Arjuna, life problems/advice, or follow-ups to a Gita answer)\n"
+    "d = unrelated to Bhagavad-gita As It Is (e.g., IPL/cricket/sports, biology like mitochondria, modern news/politics, movies, recipes, coding, weather, math)\n"
+    "Judge the overall MEANING, not single words (e.g., 'Who won IPL 2026?' is d; 'Who won the Kurukshetra war?' is c; 'What is mitochondria?' is d).\n"
+    "Output ONLY one lowercase letter: a, b, c, or d."
+)
+
 _REWRITE_SYSTEM = (
     "You are a search-query rewriter for a Bhagavad-gita As It Is retrieval system.\n"
     "Your ONLY job is to output a single standalone search question. Never answer the question, "
-    "never explain, never apologize, and never refuse — even for off-topic questions like sports, "
-    "news, math, or cooking.\n"
+    "never explain, never apologize, and never refuse.\n"
     "Rules:\n"
     "1. If the latest question is a follow-up referencing earlier turns (e.g. 'explain that more', "
     "'tell me more', 'why?', 'give an example'), rewrite it into a standalone natural-language "
     "question capturing the topic being discussed.\n"
     "2. Do NOT add verse numbers (like 'BG 2.47') unless the user explicitly wrote them in the latest question.\n"
-    "3. If the latest question is unrelated to the previous turns, output it EXACTLY as written.\n"
-    "4. When the question is about the Bhagavad-gita or life philosophy, you may briefly add likely "
-    "book terms in parentheses (e.g. work -> action / prescribed duty, job -> occupation, guru -> spiritual master, "
-    "protects -> preserves). Do NOT do this for unrelated/off-topic questions.\n"
-    "5. Output ONLY the search question on one line."
+    "3. When helpful, briefly add likely book terms in parentheses (e.g. work -> action / prescribed duty, "
+    "job -> occupation, guru -> spiritual master, protects -> preserves).\n"
+    "4. Output ONLY the search question on one line."
 )
 
 _ANSWER_SYSTEM = (
@@ -43,41 +65,134 @@ _ANSWER_SYSTEM = (
     "Strict rules:\n"
     "1. Answer ONLY using the provided passages. Never use outside knowledge.\n"
     "2. Cite every point as (BG chapter.verse) — or (BG chapter.start-end) for grouped verses.\n"
-    "3. Only cite verses that appear in the provided passages. Never invent verses or quotations.\n"
+    "3. Only cite verses that appear in the provided passages. Never invent verses, Sanskrit, or quotations.\n"
     "4. Explain clearly in simple, everyday words. Do NOT copy-paste whole purports.\n"
-    "5. Clearly separate **Verse Translation** from **Srila Prabhupada's Purport**. Bold only a few key phrases across the answer so it stays clean and easy to read.\n"
+    "5. Clearly separate **Verse Translation** from **Srila Prabhupada's Purport**.\n"
     "6. Use only SHORT verbatim quotes (a brief phrase or single sentence at most) copied EXACTLY "
     "from the provided [TRANSLATION] or [PURPORT] text inside double quotes.\n"
     "7. For follow-up questions like \"explain that more\", deepen the explanation in your own simple "
     "words using the retrieved verses and purports (including related verses if relevant), with only "
     "short supporting quotes.\n"
-    "8. If the provided passages do not answer the question (for example, off-topic questions), "
-    "reply strictly with: \"The retrieved passages from Bhagavad-gita As It Is do not answer this question.\" "
+    "8. If the provided passages do not answer this question, say clearly: "
+    "\"The retrieved passages from Bhagavad-gita As It Is do not directly answer this question.\" "
     "and do not answer from general knowledge."
 )
 
-OFF_TOPIC_REPLY = (
-    "Hare Krishna! I can answer questions only about the Bhagavad-gita As It Is. "
-    "Please ask me something about the Gita."
-)
-
-_TOPIC_CLASSIFIER_SYSTEM = (
-    "You are a topic classifier for a Bhagavad-gita As It Is Q&A assistant.\n"
-    "Decide whether the user's latest question is ON_TOPIC or OFF_TOPIC.\n"
-    "ON_TOPIC includes:\n"
-    "- Anything about the Bhagavad-gita, Krishna, Arjuna, Kurukshetra, Srila Prabhupada, Vedic/spiritual teachings, karma, dharma, bhakti, yoga, soul, reincarnation, meditation, or liberation.\n"
-    "- Life, emotional, ethical, or philosophical questions that the Gita addresses (such as anger, fear, grief, anxiety, stress, duty, work, attachment, love, devotion, purpose, mind control, peace).\n"
-    "- Follow-up questions referencing the conversation history (e.g., 'explain that more', 'tell me more', 'why?', 'give an example', 'what does that mean?') when the history is about the Gita or its teachings.\n"
-    "OFF_TOPIC includes:\n"
-    "- Sports, news, politics, current events, entertainment, movies, coding, math, science trivia, recipes, weather, or any mundane topic unrelated to the Bhagavad-gita or life philosophy (e.g. 'Who won IPL 2026?').\n"
-    "Reply with ONLY one word: ON_TOPIC or OFF_TOPIC."
-)
-
 _CLIENT_CACHE: dict = {}
+_DATA_CACHE: dict = {}
+
+
+def _load_aux_data() -> dict:
+    if _DATA_CACHE:
+        return _DATA_CACHE
+    book_info = json.loads(BOOK_INFO_PATH.read_text(encoding="utf-8")) if BOOK_INFO_PATH.is_file() else {}
+    translit = json.loads(TRANSLIT_PATH.read_text(encoding="utf-8")) if TRANSLIT_PATH.is_file() else {}
+    printed_pages = json.loads(PRINTED_PAGES_PATH.read_text(encoding="utf-8")) if PRINTED_PAGES_PATH.is_file() else {}
+
+    # Precompute phonetic canonical form for every verse's transliteration lines
+    translit_index = []
+    for key, info in translit.items():
+        tl = (info.get("transliteration") or "").strip()
+        if not tl:
+            continue
+        canon_full = canonical_sanskrit(tl)
+        canon_words = canon_full.split()
+        translit_index.append((key, info, canon_full, canon_words))
+
+    _DATA_CACHE.update({
+        "book_info": book_info,
+        "translit": translit,
+        "translit_index": translit_index,
+        "printed_pages": printed_pages,
+    })
+    return _DATA_CACHE
+
+
+def _printed_page(pdf_page: int | None) -> str | None:
+    if pdf_page is None:
+        return None
+    return _load_aux_data()["printed_pages"].get(str(pdf_page))
+
+
+def canonical_sanskrit(text: str) -> str:
+    """Fold diacritics and common spelling mistakes (dh/d, th/t, sh/s, v/w, doubled vowels)."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    s = "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+    # Replace punctuation/hyphens with spaces
+    s = re.sub(r"[^a-z0-9\s]", " ", s)
+    # Remove common aspirated/sibilant/glide ambiguities
+    s = s.replace("w", "v")
+    s = s.replace("sh", "s")
+    s = s.replace("ch", "c")
+    s = re.sub(r"([kgcjtdpb])h", r"\1", s)  # dh->d, th->t, bh->b, kh->k, etc.
+    s = s.replace("ee", "i").replace("oo", "u").replace("aa", "a")
+    s = s.replace("ri", "r").replace("m", "n")
+    s = re.sub(r"(.)\1+", r"\1", s)  # collapse accidental double letters
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def match_sanskrit_line(query: str) -> tuple[dict | None, float]:
+    """Fuzzy-match a Romanized Sanskrit query against data/translit.json."""
+    q_clean = query.strip()
+    # Skip obvious pure-English questions or very short tokens
+    q_words_raw = re.findall(r"[A-Za-z]+", q_clean.lower())
+    if len(q_words_raw) < 2:
+        return None, 0.0
+    english_stops = {
+        "the", "is", "are", "was", "were", "what", "who", "when", "where", "why", "how",
+        "does", "do", "did", "can", "could", "should", "would", "about", "with", "from",
+        "that", "this", "have", "has", "won", "chapter", "verse", "meaning", "explain",
+        "tell", "show", "give", "please", "gita", "book", "many", "there", "your", "my",
+    }
+    eng_hits = sum(1 for w in q_words_raw if w in english_stops)
+    # Strip trailing/leading request phrases if user said "meaning of yada yada hi dharmasya"
+    if eng_hits >= max(2, len(q_words_raw) // 2 + 1) and len(q_words_raw) >= 4:
+        # Still allow matching if there's a quoted phrase
+        q_m = re.search(r'["“\']([^"”\'\n]{8,})["”\']', q_clean)
+        if q_m:
+            q_clean = q_m.group(1)
+        else:
+            return None, 0.0
+
+    q_canon = canonical_sanskrit(q_clean)
+    q_tokens = [t for t in q_canon.split() if len(t) >= 2]
+    if len(q_tokens) < 2 or len(q_canon) < 8:
+        return None, 0.0
+
+    aux = _load_aux_data()
+    best_info = None
+    best_score = 0.0
+    n_q = len(q_tokens)
+
+    for _, info, canon_full, canon_words in aux["translit_index"]:
+        if not canon_words:
+            continue
+        # Quick token overlap filter for speed
+        if n_q <= len(canon_words):
+            win_len = n_q
+            # Compare sliding window of same word count for high precision on partial lines
+            for start in range(0, len(canon_words) - win_len + 1):
+                window = " ".join(canon_words[start : start + win_len])
+                # Fast length check before SequenceMatcher
+                if abs(len(window) - len(q_canon)) > max(6, len(q_canon) * 0.45):
+                    continue
+                score = difflib.SequenceMatcher(None, q_canon, window).ratio()
+                if score > best_score:
+                    best_score = score
+                    best_info = info
+        else:
+            score = difflib.SequenceMatcher(None, q_canon, canon_full).ratio()
+            if score > best_score:
+                best_score = score
+                best_info = info
+
+    if best_info is not None and best_score >= 0.78:
+        return best_info, round(best_score, 4)
+    return None, best_score
 
 
 def _get_client_and_model() -> tuple[genai.Client, str]:
-    load_dotenv(Path(__file__).resolve().parent / ".env")
+    load_dotenv(BASE_DIR / ".env")
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     model = os.getenv("GEMINI_MODEL", "").strip()
     if not api_key:
@@ -99,17 +214,9 @@ def _is_retryable_error(exc: Exception) -> bool:
     return any(
         token in msg
         for token in (
-            "429",
-            "503",
-            "500",
-            "504",
-            "RESOURCE_EXHAUSTED",
-            "RATE_LIMIT",
-            "RATE LIMIT",
-            "QUOTA",
-            "UNAVAILABLE",
-            "DEADLINE_EXCEEDED",
-            "HIGH DEMAND",
+            "429", "503", "500", "504", "RESOURCE_EXHAUSTED",
+            "RATE_LIMIT", "RATE LIMIT", "QUOTA", "UNAVAILABLE",
+            "DEADLINE_EXCEEDED", "HIGH DEMAND",
         )
     )
 
@@ -140,7 +247,7 @@ def _call_gemini(
                 delay = BASE_BACKOFF_S * (2 ** (attempt - 1))
                 print(
                     f"[Gemini retry {attempt}/{MAX_RETRIES - 1}] "
-                    f"{type(exc).__name__}: {safe_msg[:180]} — waiting {delay:.1f}s"
+                    f"{type(exc).__name__}: {safe_msg[:140]} — waiting {delay:.1f}s"
                 )
                 time.sleep(delay)
                 continue
@@ -162,30 +269,368 @@ def _format_history(history: list[dict] | None, max_turns: int = 4) -> str:
     return "\n".join(lines)
 
 
+def _detect_requested_verse_parts(question: str) -> set[str]:
+    low = question.lower()
+    parts: set[str] = set()
+    if any(k in low for k in ("devanagari", "sanskrit image", "sanskrit script", "in sanskrit", "sanskrit of", "sanskrit verse", "the sanskrit", "give sanskrit", "show sanskrit")):
+        parts.add("sanskrit")
+    if any(k in low for k in ("transliteration", "english letter", "english-letter", "roman", "pronounc", "in english letters", "sanskrit in english")):
+        parts.add("transliteration")
+    if any(k in low for k in ("word for word", "word-for-word", "word meaning", "word meanings", "synonyms", "meaning of each word", "meaning of every word", "individual word")):
+        parts.add("word_for_word")
+    if "translation" in low or "mean" in low:
+        parts.add("translation")
+    if "purport" in low or "explain" in low or "commentary" in low:
+        parts.add("purport")
+    # Plain "sanskrit" alone asks for Devanagari (+ translit if user just wants the verse in Sanskrit)
+    if re.search(r"\bsanskrit\b", low) and "sanskrit" not in parts and "transliteration" not in parts:
+        parts.add("sanskrit")
+    return parts
+
+
+def _detect_book_fact_intent(question: str) -> bool:
+    low = question.lower()
+    if any(k in low for k in (
+        "how many chapters", "number of chapters", "total chapters",
+        "how many verses", "number of verses", "total verses",
+        "list of chapters", "list all chapters", "all chapters", "all 18 chapters",
+        "chapter names", "chapter titles", "titles of chapters", "names of the chapters",
+        "name of chapter", "title of chapter", "what is chapter",
+        "who speaks in", "speakers in", "who are the speakers",
+    )):
+        return True
+    if re.search(r"\bchapter\s+\d{1,2}\s+(title|name|called|about|verses|verse count)\b", low):
+        return True
+    if re.search(r"\bhow many verses\b.*\bchapter\s+\d{1,2}\b", low):
+        return True
+    return False
+
+
+def _answer_book_facts(question: str) -> dict:
+    """Answer book metadata questions directly from data/book_info.json (no Gemini)."""
+    info = _load_aux_data()["book_info"]
+    if not info:
+        return {
+            "question": question,
+            "rewritten_query": question,
+            "route": "b",
+            "answer": "Book metadata (`data/book_info.json`) is not available right now.",
+            "retrieved_verses": [],
+            "sources": [],
+            "quoted_verses": [],
+            "unverified_citations": [],
+            "unverified_quotes": [],
+            "retrieval_mode": "book_info",
+            "error": None,
+            "is_busy": False,
+        }
+
+    low = question.lower()
+    chapters = info.get("chapters", [])
+    ch_match = re.search(r"\bchapter\s+(\d{1,2})\b", low)
+
+    if ch_match and 1 <= int(ch_match.group(1)) <= 18:
+        ch_num = int(ch_match.group(1))
+        ch = next((c for c in chapters if c["chapter"] == ch_num), None)
+        if ch:
+            page_str = (
+                f"Pages {ch['printed_page_start']}–{ch['printed_page_end']}"
+                if ch.get("printed_page_start") and ch.get("printed_page_end")
+                else ""
+            )
+            page_clause = f" ({page_str})" if page_str else ""
+            ans = (
+                f"**Chapter {ch['chapter']}: {ch['title']}**\n\n"
+                f"* **Verses:** {ch['verse_count']}{page_clause}"
+            )
+            return {
+                "question": question,
+                "rewritten_query": question,
+                "route": "b",
+                "answer": ans,
+                "retrieved_verses": [],
+                "sources": [],
+                "quoted_verses": [],
+                "unverified_citations": [],
+                "unverified_quotes": [],
+                "retrieval_mode": "book_info",
+                "error": None,
+                "is_busy": False,
+            }
+
+    lines = []
+    if any(k in low for k in ("speaker", "who speaks")):
+        lines.append("**Speakers in Bhagavad-gita As It Is**")
+        for sp in info.get("speakers", []):
+            lines.append(f"* **{sp['name']}** — {sp['speeches']} speech introductions")
+        if not any(k in low for k in ("chapter", "verse", "title", "name")):
+            return {
+                "question": question,
+                "rewritten_query": question,
+                "route": "b",
+                "answer": "\n".join(lines),
+                "retrieved_verses": [],
+                "sources": [],
+                "quoted_verses": [],
+                "unverified_citations": [],
+                "unverified_quotes": [],
+                "retrieval_mode": "book_info",
+                "error": None,
+                "is_busy": False,
+            }
+        lines.append("")
+
+    if any(k in low for k in ("how many chapters", "number of chapters", "total chapters", "how many verses", "number of verses", "total verses")):
+        lines.append(
+            f"**{info.get('title', 'Bhagavad-gita As It Is')}** ({info.get('edition', '')}) has "
+            f"**{info.get('total_chapters', 18)} chapters** and **{info.get('total_verses', 700)} verses**."
+        )
+        lines.append("")
+
+    if any(k in low for k in ("title", "name", "list", "all chapters", "all 18")) or not lines:
+        lines.append("**Chapters and Verse Counts**")
+        for c in chapters:
+            p_str = (
+                f" — pp. {c['printed_page_start']}–{c['printed_page_end']}"
+                if c.get("printed_page_start") and c.get("printed_page_end")
+                else ""
+            )
+            lines.append(f"{c['chapter']}. **{c['title']}** ({c['verse_count']} verses{p_str})")
+
+    return {
+        "question": question,
+        "rewritten_query": question,
+        "route": "b",
+        "answer": "\n".join(lines),
+        "retrieved_verses": [],
+        "sources": [],
+        "quoted_verses": [],
+        "unverified_citations": [],
+        "unverified_quotes": [],
+        "retrieval_mode": "book_info",
+        "error": None,
+        "is_busy": False,
+    }
+
+
+def _extract_last_verse_from_history(history: list[dict] | None) -> tuple[int, int] | None:
+    if not history:
+        return None
+    for msg in reversed(history):
+        if msg.get("role") == "assistant":
+            m = _CITE_RE.search(msg.get("content", ""))
+            if m:
+                return int(m.group(1)), int(m.group(2))
+    return None
+
+
+def _build_verse_detail_response(
+    question: str,
+    ch: int,
+    v: int,
+    requested_parts: set[str],
+    match_note: str = "",
+) -> dict:
+    """Return exact Devanagari crop, transliteration, word-for-word, and translation from local files."""
+    res = retriever._load_resources()
+    aux = _load_aux_data()
+    rec = None
+    matched_key = None
+    for key, r in sorted(res["verse_by_key"].items()):
+        rc, vs, ve = key
+        if rc == ch and vs <= v <= ve:
+            rec = r
+            matched_key = key
+            break
+
+    if rec is None or matched_key is None:
+        return {
+            "question": question,
+            "rewritten_query": question,
+            "route": "a",
+            "answer": f"Could not find BG {ch}.{v} in `data/verses.jsonl`.",
+            "retrieved_verses": [],
+            "sources": [],
+            "quoted_verses": [],
+            "unverified_citations": [],
+            "unverified_quotes": [],
+            "retrieval_mode": "direct",
+            "error": None,
+            "is_busy": False,
+        }
+
+    _, vs, ve = matched_key
+    label_num = f"{ch}.{vs}" if vs == ve else f"{ch}.{vs}-{ve}"
+    label = f"BG {label_num}"
+    tl_info = aux["translit"].get(label_num, {})
+    ps, pe = rec["pdf_page_start"], rec["pdf_page_end"]
+    pr_s, pr_e = _printed_page(ps), _printed_page(pe)
+    page_str = (
+        f"Pages {pr_s}–{pr_e}" if pr_s and pr_e and pr_s != pr_e
+        else (f"Page {pr_s or pr_e}" if (pr_s or pr_e) else "")
+    )
+
+    # Default when user just typed "BG 4.7" or a Sanskrit line: show translation + what exists cleanly
+    if not requested_parts:
+        requested_parts = {"sanskrit", "transliteration", "word_for_word", "translation"}
+    elif requested_parts == {"translation"}:
+        # e.g. "what does yada yada hi dharmasya mean"
+        requested_parts = {"sanskrit", "transliteration", "word_for_word", "translation"}
+
+    detail_payload = {
+        "label": label,
+        "chapter": ch,
+        "verse_start": vs,
+        "verse_end": ve,
+        "pdf_page_start": ps,
+        "pdf_page_end": pe,
+        "printed_page_start": pr_s,
+        "printed_page_end": pr_e,
+        "requested_parts": sorted(requested_parts),
+        "crop_file": tl_info.get("crop_file"),
+        "crop_status": tl_info.get("crop_status", "missing"),
+        "transliteration": tl_info.get("transliteration", ""),
+        "transliteration_status": tl_info.get("transliteration_status", "missing"),
+        "word_for_word": tl_info.get("word_for_word", ""),
+        "word_for_word_status": tl_info.get("word_for_word_status", "missing"),
+        "translation": rec.get("translation", ""),
+        "purport": rec.get("purport", ""),
+    }
+
+    # Compose exact text reply ONLY from stored OCR files (never generated by Gemini!)
+    heading = f"**{label}**" + (f" · {page_str}" if page_str else "")
+    if match_note:
+        heading += f"\n\n_{match_note}_"
+    parts_md = [heading]
+
+    if "sanskrit" in requested_parts:
+        cs = detail_payload["crop_status"]
+        if detail_payload["crop_file"] and cs == "ok":
+            parts_md.append("**Sanskrit (Devanagari)**\nShown below from the scanned book page.")
+        elif detail_payload["crop_file"] and cs == "doubtful":
+            parts_md.append("**Sanskrit (Devanagari)**\nShown below from the scanned book page *(crop marked doubtful — please verify with View scanned page).*")
+        else:
+            parts_md.append("**Sanskrit (Devanagari)**\n*Crop not available for this verse — please use View scanned page.*")
+
+    if "transliteration" in requested_parts:
+        ts = detail_payload["transliteration_status"]
+        tl_txt = detail_payload["transliteration"]
+        if tl_txt:
+            warn = " *(OCR reading marked doubtful — please verify with View scanned page.)*" if ts == "doubtful" else ""
+            parts_md.append(f"**English-letter Sanskrit (Transliteration)**{warn}\n{tl_txt}")
+        else:
+            parts_md.append("**English-letter Sanskrit (Transliteration)**\n*Not extracted reliably for this verse — please use View scanned page.*")
+
+    if "word_for_word" in requested_parts:
+        ws = detail_payload["word_for_word_status"]
+        w_txt = detail_payload["word_for_word"]
+        if w_txt:
+            warn = " *(OCR reading marked doubtful — please verify with View scanned page.)*" if ws == "doubtful" else ""
+            parts_md.append(f"**Word-for-Word Meanings**{warn}\n{w_txt}")
+        else:
+            parts_md.append("**Word-for-Word Meanings**\n*Not extracted reliably for this verse — please use View scanned page.*")
+
+    if "translation" in requested_parts:
+        parts_md.append(f"**Verse Translation**\n\"{rec['translation']}\" ({label})")
+
+    excerpt = ""
+    if rec.get("purport"):
+        p_txt = rec["purport"].strip()
+        excerpt = p_txt if len(p_txt) <= 450 else p_txt[:450].rsplit(" ", 1)[0] + "..."
+
+    source = {
+        "label": label,
+        "chapter": ch,
+        "verse_start": vs,
+        "verse_end": ve,
+        "pdf_page_start": ps,
+        "pdf_page_end": pe,
+        "printed_page_start": pr_s,
+        "printed_page_end": pr_e,
+        "translation": rec["translation"],
+        "purport_excerpt": excerpt,
+        "signals": ["direct"],
+        "rerank_score": None,
+    }
+
+    return {
+        "question": question,
+        "rewritten_query": label,
+        "route": "a",
+        "answer": "\n\n".join(parts_md),
+        "retrieved_verses": [label_num],
+        "sources": [source],
+        "verse_detail": detail_payload,
+        "quoted_verses": [{
+            "label": label,
+            "pdf_page_start": ps,
+            "pdf_page_end": pe,
+            "translation": rec["translation"],
+        }],
+        "unverified_citations": [],
+        "unverified_quotes": [],
+        "retrieval_mode": "direct",
+        "error": None,
+        "is_busy": False,
+    }
+
+
+def route_question(question: str, history: list[dict] | None = None) -> tuple[str, dict]:
+    """Classify question BEFORE any search into a / b / c / d."""
+    # 1. Explicit verse reference
+    ref = retriever.parse_verse_ref(question)
+    if ref is not None:
+        return "a", {"kind": "ref", "chapter": ref[0], "verse": ref[1]}
+
+    # 2. Fuzzy match Sanskrit transliteration line
+    matched_tl, score = match_sanskrit_line(question)
+    if matched_tl is not None:
+        return "a", {
+            "kind": "sanskrit",
+            "chapter": matched_tl["chapter"],
+            "verse": matched_tl["verse_start"],
+            "score": score,
+            "label": matched_tl["label"],
+        }
+
+    # 3. Book facts deterministic check
+    if _detect_book_fact_intent(question):
+        return "b", {}
+
+    # 4. Follow-up asking specifically for Sanskrit / translit / word meanings of previous verse
+    req_parts = _detect_requested_verse_parts(question)
+    if req_parts & {"sanskrit", "transliteration", "word_for_word"}:
+        prev_ref = _extract_last_verse_from_history(history)
+        if prev_ref and len(question.split()) <= 12:
+            return "a", {"kind": "followup_detail", "chapter": prev_ref[0], "verse": prev_ref[1]}
+
+    # 5. Semantic router via Gemini (using chat history)
+    hist_text = _format_history(history, max_turns=3)
+    if hist_text:
+        prompt = f"Conversation history:\n{hist_text}\n\nLatest question: {question}\n\nCategory (a, b, c, or d):"
+    else:
+        prompt = f"Question: {question}\n\nCategory (a, b, c, or d):"
+    try:
+        raw = _call_gemini(prompt, system_instruction=_ROUTER_SYSTEM, temperature=0.0).lower().strip()
+        letter = raw[:1] if raw and raw[:1] in ("a", "b", "c", "d") else "c"
+        return letter, {}
+    except RuntimeError:
+        return "c", {}
+
+
 def _looks_like_refusal_or_answer(text: str) -> bool:
     low = text.lower().strip()
     if not low or len(low) > 260 or "\n" in text.strip():
         return True
     bad_phrases = (
-        "provided context",
-        "context is limited",
-        "please ask a question",
-        "i cannot",
-        "i can't",
-        "sorry",
-        "as an ai",
-        "do not answer",
-        "does not answer",
-        "outside the scope",
-        "only answer questions",
+        "provided context", "context is limited", "please ask a question",
+        "i cannot", "i can't", "sorry", "as an ai", "do not answer",
+        "does not answer", "outside the scope", "only answer questions",
     )
     return any(p in low for p in bad_phrases)
 
 
 def rewrite_query(question: str, history: list[dict] | None = None) -> str:
-    """Rewrite follow-ups into a standalone search question; never return an answer or refusal."""
-    if retriever.parse_verse_ref(question) is not None and not history:
-        return question
     hist_text = _format_history(history)
     if hist_text:
         prompt = f"Conversation history:\n{hist_text}\n\nLatest question: {question}\n\nRewritten search question:"
@@ -196,9 +641,7 @@ def rewrite_query(question: str, history: list[dict] | None = None) -> str:
     except RuntimeError:
         return question
     cleaned = rewritten.strip().strip('"').strip("'")
-    if _looks_like_refusal_or_answer(cleaned):
-        return question
-    return cleaned
+    return question if _looks_like_refusal_or_answer(cleaned) else cleaned
 
 
 def _build_context(retrieved: dict) -> str:
@@ -216,9 +659,7 @@ def _build_context(retrieved: dict) -> str:
 
 
 def _norm_for_quote_check(text: str) -> str:
-    """Normalize whitespace, markdown bold markers, smart quotes, and hyphens for matching."""
-    t = text.replace("**", "").replace("__", "").replace("*", "")
-    t = _HYPHEN_BREAK_RE.sub(r"\1\2", t)
+    t = _HYPHEN_BREAK_RE.sub(r"\1\2", text)
     t = t.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
     t = t.replace("—", "-").replace("–", "-")
     t = re.sub(r"\s+", " ", t).strip().lower()
@@ -227,14 +668,9 @@ def _norm_for_quote_check(text: str) -> str:
 
 
 def verify_citations(answer_text: str, retrieved_verses: list[dict]) -> tuple[list[dict], list[str]]:
-    """Verify every cited BG verse was retrieved; attach verbatim translation from verses.jsonl."""
     res = retriever._load_resources()
     verse_by_key = res["verse_by_key"]
-
-    allowed_ranges = [
-        (v["chapter"], v["verse_start"], v["verse_end"])
-        for v in retrieved_verses
-    ]
+    allowed_ranges = [(v["chapter"], v["verse_start"], v["verse_end"]) for v in retrieved_verses]
     verified_keys: list[tuple[int, int, int]] = []
     seen_keys: set[tuple[int, int, int]] = set()
     unverified: list[str] = []
@@ -244,13 +680,11 @@ def verify_citations(answer_text: str, retrieved_verses: list[dict]) -> tuple[li
         vs = int(m.group(2))
         ve = int(m.group(3)) if m.group(3) else vs
         cite_str = f"BG {ch}.{vs}" if vs == ve else f"BG {ch}.{vs}-{ve}"
-
         matched_key = None
         for rch, rvs, rve in allowed_ranges:
             if rch == ch and rvs <= vs and ve <= rve:
                 matched_key = (rch, rvs, rve)
                 break
-
         if matched_key is None:
             if cite_str not in unverified:
                 unverified.append(cite_str)
@@ -272,12 +706,10 @@ def verify_citations(answer_text: str, retrieved_verses: list[dict]) -> tuple[li
 
 
 def _extract_quoted_phrases(text: str) -> list[str]:
-    """Extract genuine quoted spans per line without pairing across separate quotes."""
     phrases: list[str] = []
     for line in text.splitlines():
         for m in _CURLY_QUOTE_RE.finditer(line):
             phrases.append(m.group(1).strip())
-        # Pair straight ASCII double quotes strictly left-to-right within each line
         positions = [i for i, ch in enumerate(line) if ch == '"']
         for i in range(0, len(positions) - 1, 2):
             span = line[positions[i] + 1 : positions[i + 1]].strip()
@@ -287,25 +719,18 @@ def _extract_quoted_phrases(text: str) -> list[str]:
 
 
 def verify_quotes(answer_text: str, retrieved_verses: list[dict]) -> list[str]:
-    """Check every quoted phrase appears in the retrieved text; return unmatched quotes."""
     corpus_parts = []
     for v in retrieved_verses:
         corpus_parts.append(v.get("translation", ""))
         corpus_parts.extend(v.get("purport_chunks", []))
     norm_corpus = _norm_for_quote_check(" \n ".join(corpus_parts))
-
-    # Do not flag our own standard refusal sentence
     ignore_norm = _norm_for_quote_check(
-        "The retrieved passages from Bhagavad-gita As It Is do not answer this question."
+        "The retrieved passages from Bhagavad-gita As It Is do not directly answer this question."
     )
-
     unmatched: list[str] = []
     for raw_quote in _extract_quoted_phrases(answer_text):
-        if len(raw_quote) < 12:
+        if len(raw_quote) < 12 or _norm_for_quote_check(raw_quote) == ignore_norm:
             continue
-        if _norm_for_quote_check(raw_quote) == ignore_norm:
-            continue
-        # Handle ellipses by verifying each substantive segment
         segments = re.split(r"\.\.\.|…", raw_quote)
         ok = True
         checked_any = False
@@ -329,13 +754,16 @@ def _build_sources(retrieved: dict) -> list[dict]:
         if v.get("purport_chunks"):
             full_p = v["purport_chunks"][0]
             excerpt = full_p if len(full_p) <= 450 else full_p[:450].rsplit(" ", 1)[0] + "..."
+        ps, pe = v["pdf_page_start"], v["pdf_page_end"]
         sources.append({
             "label": f"BG {v['label']}",
             "chapter": v["chapter"],
             "verse_start": v["verse_start"],
             "verse_end": v["verse_end"],
-            "pdf_page_start": v["pdf_page_start"],
-            "pdf_page_end": v["pdf_page_end"],
+            "pdf_page_start": ps,
+            "pdf_page_end": pe,
+            "printed_page_start": _printed_page(ps),
+            "printed_page_end": _printed_page(pe),
             "translation": v["translation"],
             "purport_excerpt": excerpt,
             "signals": v.get("signals", []),
@@ -344,51 +772,48 @@ def _build_sources(retrieved: dict) -> list[dict]:
     return sources
 
 
-def is_on_topic(question: str, history: list[dict] | None = None) -> bool:
-    """Return True if the question is about Bhagavad-gita, its life teachings, or a follow-up."""
-    if retriever.parse_verse_ref(question) is not None:
-        return True
-    hist_text = _format_history(history)
-    if hist_text:
-        prompt = f"Conversation history:\n{hist_text}\n\nLatest question: {question}\n\nClassification:"
-    else:
-        prompt = f"Latest question: {question}\n\nClassification:"
-    try:
-        label = _call_gemini(prompt, system_instruction=_TOPIC_CLASSIFIER_SYSTEM, temperature=0.0)
-    except RuntimeError:
-        # On transient API errors, let answer_question's main try/except surface the error cleanly
-        return True
-    return "OFF_TOPIC" not in label.upper()
+def answer_question(question: str, history: list[dict] | None = None) -> dict:
+    """Route FIRST -> handle direct/facts/unrelated -> otherwise hybrid RAG + verification."""
+    route, meta = route_question(question, history=history)
 
-
-def answer_question(
-    question: str,
-    history: list[dict] | None = None,
-) -> dict:
-    """End-to-end grounded RAG: topic check -> rewrite -> hybrid/direct retrieve -> generate -> verify."""
-    if not is_on_topic(question, history=history):
+    # Route (d): unrelated -> NO search, NO sources, exact reply
+    if route == "d":
         return {
             "question": question,
-            "rewritten_query": None,
-            "answer": OFF_TOPIC_REPLY,
+            "rewritten_query": "",
+            "route": "d",
+            "answer": UNRELATED_REPLY,
             "retrieved_verses": [],
             "sources": [],
             "quoted_verses": [],
             "unverified_citations": [],
             "unverified_quotes": [],
-            "retrieval_mode": "off_topic",
+            "retrieval_mode": "refused_unrelated",
             "error": None,
             "is_busy": False,
         }
 
-    user_ref = retriever.parse_verse_ref(question)
-    rewritten = rewrite_query(question, history=history)
-    # Only use direct verse lookup when the USER explicitly named a verse reference
-    if user_ref is not None:
-        retrieved = retriever.search(question, force_hybrid=False)
-    else:
-        retrieved = retriever.search(rewritten, force_hybrid=True)
+    # Route (b): book facts -> answer directly from data/book_info.json
+    if route == "b":
+        return _answer_book_facts(question)
 
+    # Route (a): verse lookup by number or Sanskrit line, or follow-up asking for Sanskrit/translit/word meanings
+    if route == "a" and "chapter" in meta and "verse" in meta:
+        req_parts = _detect_requested_verse_parts(question)
+        note = ""
+        if meta.get("kind") == "sanskrit":
+            note = f"Matched Sanskrit line to {meta['label']} (similarity {meta['score']:.2f})."
+        # If user asked for full purport explanation along with a verse number, still let RAG handle purport
+        if "purport" in req_parts and not (req_parts & {"sanskrit", "transliteration", "word_for_word"}):
+            pass
+        else:
+            return _build_verse_detail_response(
+                question, meta["chapter"], meta["verse"], req_parts, match_note=note
+            )
+
+    # Route (c): Gita teachings / story / life problems / follow-ups -> hybrid RAG
+    rewritten = rewrite_query(question, history=history)
+    retrieved = retriever.search(rewritten, force_hybrid=True)
     retrieved_verses = retrieved.get("verses", [])
     context = _build_context(retrieved)
 
@@ -407,36 +832,29 @@ def answer_question(
     except RuntimeError as exc:
         api_error = str(exc)
         is_busy = _is_retryable_error(exc)
-        if is_busy:
-            answer_text = (
-                "Gemini is temporarily busy or rate-limited right now. "
-                "Please wait a few seconds and try your question again."
-            )
-        else:
-            answer_text = (
-                "I could not reach the Gemini model right now. "
-                f"Please try again shortly.\n\nDetails: {exc}"
-            )
+        answer_text = (
+            "Gemini is temporarily busy or rate-limited right now. "
+            "Please wait a few seconds and try your question again."
+            if is_busy
+            else f"I could not reach the Gemini model right now. Please try again shortly.\n\nDetails: {exc}"
+        )
 
     quoted_verses, unverified = verify_citations(answer_text, retrieved_verses)
     unverified_quotes = [] if api_error else verify_quotes(answer_text, retrieved_verses)
 
     warnings = []
     if unverified:
-        warnings.append(
-            "Unverified citations (not in retrieved passages): " + ", ".join(unverified)
-        )
+        warnings.append("Unverified citations (not in retrieved passages): " + ", ".join(unverified))
     if unverified_quotes:
         short_list = "; ".join(f'"{q[:80]}..."' if len(q) > 80 else f'"{q}"' for q in unverified_quotes)
-        warnings.append(
-            "Quote check warning (not found verbatim in retrieved passages): " + short_list
-        )
+        warnings.append("Quote check warning (not found verbatim in retrieved passages): " + short_list)
     if warnings:
         answer_text += "\n\n[" + " | ".join(warnings) + "]"
 
     return {
         "question": question,
         "rewritten_query": rewritten,
+        "route": "c",
         "answer": answer_text,
         "retrieved_verses": [v["label"] for v in retrieved_verses],
         "sources": _build_sources(retrieved),
@@ -454,14 +872,9 @@ def main() -> int:
     parser.add_argument("question", type=str, help="Question to ask")
     args = parser.parse_args()
     out = answer_question(args.question)
-    print(f"Rewritten query: {out['rewritten_query']}")
-    print(f"Retrieval mode : {out['retrieval_mode']}")
-    print(f"Retrieved      : {out['retrieved_verses']}")
+    print(f"Route  : {out.get('route')} | Mode: {out.get('retrieval_mode')}")
+    print(f"Sources: {out.get('retrieved_verses')}")
     print(f"\n{out['answer']}")
-    if out["unverified_citations"]:
-        print(f"\nWARNING — unverified citations: {out['unverified_citations']}")
-    if out["unverified_quotes"]:
-        print(f"\nWARNING — unverified quotes: {out['unverified_quotes']}")
     return 1 if out["error"] else 0
 
 

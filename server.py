@@ -21,6 +21,7 @@ import search as retriever
 BASE_DIR = Path(__file__).resolve().parent
 PAGE_MAP_PATH = BASE_DIR / "data" / "page_map.json"
 PRINTED_PAGES_PATH = BASE_DIR / "data" / "printed_pages.json"
+TRANSLIT_PATH = BASE_DIR / "data" / "translit.json"
 VERSES_PATH = BASE_DIR / "data" / "verses.jsonl"
 FEEDBACK_PATH = BASE_DIR / "data" / "feedback.jsonl"
 SHLOKA_CROPS_DIR = BASE_DIR / "data" / "shloka_crops"
@@ -71,6 +72,13 @@ def _load_printed_pages() -> dict:
     if not PRINTED_PAGES_PATH.is_file():
         return {}
     return json.loads(PRINTED_PAGES_PATH.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def _load_translit() -> dict:
+    if not TRANSLIT_PATH.is_file():
+        return {}
+    return json.loads(TRANSLIT_PATH.read_text(encoding="utf-8"))
 
 
 def _printed_page(pdf_page: int | None) -> str | None:
@@ -164,10 +172,19 @@ def chat(req: ChatRequest) -> dict:
         }
         for src in out.get("sources", [])
     ]
+    verse_detail = out.get("verse_detail")
+    if verse_detail:
+        verse_detail = {
+            **verse_detail,
+            "translation": _display_krishna_wording(verse_detail.get("translation", "")),
+            "purport": _display_krishna_wording(verse_detail.get("purport", "")),
+        }
     return {
         "question": out.get("question", question),
+        "route": out.get("route"),
         "answer": _display_krishna_wording(out.get("answer", "")),
         "sources": sources,
+        "verse_detail": verse_detail,
         "retrieval_mode": out.get("retrieval_mode"),
         "error": out.get("error"),
         "is_busy": out.get("is_busy", False),
@@ -196,7 +213,11 @@ def read_verse(chapter: int, verse: int) -> dict:
             vs, ve = rec["verse_start"], rec["verse_end"]
             label = f"BG {chapter}.{vs}" if vs == ve else f"BG {chapter}.{vs}–{ve}"
             ps, pe = rec["pdf_page_start"], rec["pdf_page_end"]
-            crop_path = SHLOKA_CROPS_DIR / f"{chapter}_{vs}.png"
+            tl_key = f"{chapter}.{vs}" if vs == ve else f"{chapter}.{vs}-{ve}"
+            tl = _load_translit().get(tl_key, {})
+            crop_file = tl.get("crop_file")
+            if not crop_file and (SHLOKA_CROPS_DIR / f"{chapter}_{vs}.png").is_file():
+                crop_file = f"/shlokas/{chapter}_{vs}.png"
             return {
                 "chapter": chapter,
                 "verse_start": vs,
@@ -204,7 +225,12 @@ def read_verse(chapter: int, verse: int) -> dict:
                 "label": label,
                 "translation": _display_krishna_wording(rec.get("translation", "")),
                 "purport": _display_krishna_wording(rec.get("purport", "")),
-                "sanskrit_image": f"/shlokas/{chapter}_{vs}.png" if crop_path.is_file() else None,
+                "sanskrit_image": crop_file,
+                "crop_status": tl.get("crop_status", "ok" if crop_file else "missing"),
+                "transliteration": tl.get("transliteration", ""),
+                "transliteration_status": tl.get("transliteration_status", "missing"),
+                "word_for_word": tl.get("word_for_word", ""),
+                "word_for_word_status": tl.get("word_for_word_status", "missing"),
                 "pdf_page_start": ps,
                 "pdf_page_end": pe,
                 "printed_page_start": _printed_page(ps),

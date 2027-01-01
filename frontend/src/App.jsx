@@ -626,6 +626,8 @@ export default function App() {
             ? "Gemini is currently busy or rate-limited. Please wait a moment and try again."
             : data.answer,
           sources: data.sources || [],
+          verseDetail: data.verse_detail || null,
+          route: data.route || null,
           error: data.error,
           isBusy: Boolean(data.is_busy)
         }
@@ -838,7 +840,36 @@ export default function App() {
                               </h3>
                             </div>
                             <FormattedText text={msg.content} fontSize={fontSize} />
-                            {msg.role === "assistant" && !msg.error && (
+                            {msg.role === "assistant" && msg.verseDetail && (
+                              <div className="mt-3 space-y-2.5">
+                                {msg.verseDetail.requested_parts?.includes("sanskrit") &&
+                                  msg.verseDetail.crop_file && (
+                                    <div className="rounded-xl border border-[#b8862f]/40 bg-[#f4e6ca]/85 px-4 py-3.5">
+                                      <img
+                                        src={msg.verseDetail.crop_file}
+                                        alt={`Sanskrit Devanagari for ${msg.verseDetail.label}`}
+                                        className="shloka-ink mx-auto max-h-40 w-auto object-contain"
+                                      />
+                                    </div>
+                                  )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenScan({
+                                      page: msg.verseDetail.pdf_page_start,
+                                      label: msg.verseDetail.label
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-[#b8862f]/60 bg-[#faf0da]/80 px-3.5 py-1.5 text-xs font-semibold text-[#6b1e1e] transition hover:border-[#b8862f] hover:bg-[#fff8ea]"
+                                >
+                                  <FileText className="h-3.5 w-3.5 text-[#b8862f]" />
+                                  {msg.verseDetail.printed_page_start
+                                    ? `View scanned page (p. ${msg.verseDetail.printed_page_start})`
+                                    : "View scanned page"}
+                                </button>
+                              </div>
+                            )}
+                            {msg.role === "assistant" && !msg.error && msg.route !== "d" && (
                               <>
                                 <MessageActions
                                   msg={msg}
@@ -846,12 +877,14 @@ export default function App() {
                                   isBookmarked={isBookmarked}
                                   onToggleBookmark={toggleBookmark}
                                 />
-                                <SourcesAccordion
-                                  sources={msg.sources}
-                                  onOpenScan={setOpenScan}
-                                  isBookmarked={isBookmarked}
-                                  onToggleBookmark={toggleBookmark}
-                                />
+                                {msg.sources && msg.sources.length > 0 && (
+                                  <SourcesAccordion
+                                    sources={msg.sources}
+                                    onOpenScan={setOpenScan}
+                                    isBookmarked={isBookmarked}
+                                    onToggleBookmark={toggleBookmark}
+                                  />
+                                )}
                               </>
                             )}
                           </div>

@@ -21,6 +21,7 @@ import search as retriever
 BASE_DIR = Path(__file__).resolve().parent
 PAGE_MAP_PATH = BASE_DIR / "data" / "page_map.json"
 VERSES_PATH = BASE_DIR / "data" / "verses.jsonl"
+FEEDBACK_PATH = BASE_DIR / "data" / "feedback.jsonl"
 SHLOKA_CROPS_DIR = BASE_DIR / "data" / "shloka_crops"
 FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
 KOLKATA_TZ = ZoneInfo("Asia/Kolkata")
@@ -42,6 +43,13 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1)
     history: list[ChatMessage] = Field(default_factory=list)
+
+
+class FeedbackRequest(BaseModel):
+    question: str = ""
+    answer: str = ""
+    sources: list[str] = Field(default_factory=list)
+    rating: str = Field(..., pattern="^(up|down)$")
 
 
 def _display_krishna_wording(text: str) -> str:
@@ -141,6 +149,56 @@ def chat(req: ChatRequest) -> dict:
         "error": out.get("error"),
         "is_busy": out.get("is_busy", False),
     }
+
+
+@lru_cache(maxsize=1)
+def _load_all_verses() -> list[dict]:
+    verses = []
+    with VERSES_PATH.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            rec = json.loads(line)
+            if rec.get("type") == "verse":
+                verses.append(rec)
+    return verses
+
+
+@app.get("/api/verse/{chapter}/{verse}")
+def read_verse(chapter: int, verse: int) -> dict:
+    """Return a verse's translation, purport, and page range directly from verses.jsonl (no Gemini)."""
+    for rec in _load_all_verses():
+        if rec["chapter"] == chapter and rec["verse_start"] <= verse <= rec["verse_end"]:
+            vs, ve = rec["verse_start"], rec["verse_end"]
+            label = f"BG {chapter}.{vs}" if vs == ve else f"BG {chapter}.{vs}–{ve}"
+            return {
+                "chapter": chapter,
+                "verse_start": vs,
+                "verse_end": ve,
+                "label": label,
+                "translation": _display_krishna_wording(rec.get("translation", "")),
+                "purport": _display_krishna_wording(rec.get("purport", "")),
+                "pdf_page_start": rec["pdf_page_start"],
+                "pdf_page_end": rec["pdf_page_end"],
+            }
+    raise HTTPException(status_code=404, detail=f"Verse {chapter}.{verse} not found")
+
+
+@app.post("/api/feedback")
+def save_feedback(req: FeedbackRequest) -> dict:
+    """Append thumbs-up / thumbs-down answer feedback to data/feedback.jsonl."""
+    FEEDBACK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "timestamp": datetime.now(KOLKATA_TZ).isoformat(timespec="seconds"),
+        "rating": req.rating,
+        "question": req.question,
+        "answer": req.answer,
+        "sources": req.sources,
+    }
+    with FEEDBACK_PATH.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return {"status": "ok"}
 
 
 @app.get("/api/page/{cont_page}/info")

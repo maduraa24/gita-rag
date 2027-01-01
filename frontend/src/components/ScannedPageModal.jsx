@@ -13,7 +13,7 @@ export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
     setError(null);
     fetch(`/api/page/${pageState.page}/info`)
       .then((res) => {
-        if (!res.ok) throw new Error(`Page ${pageState.page} not found in page_map.json`);
+        if (!res.ok) throw new Error(`Page ${pageState.page} could not be found.`);
         return res.json();
       })
       .then((data) => {
@@ -49,18 +49,18 @@ export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
       onClick={onClose}
     >
       <div
-        className="parchment-surface flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl text-[#3b2a1a] shadow-2xl"
+        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/55 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#b8862f]/35 bg-[#f1e3c6]/90 px-4 py-3">
+        {/* Header — no file paths shown */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#b8862f]/35 bg-[#f1e3c6] px-4 py-3">
           <div>
             <h3 className="font-heading text-lg font-bold text-[#6b1e1e]">
               {pageState.label} — Scanned 1972 Edition
             </h3>
             {info && (
-              <p className="text-xs text-[#3b2a1a]/80">
-                Continuous page {info.page} ({info.pdf}, p. {info.pdf_page})
+              <p className="text-xs font-medium text-[#2a1a0e]/80">
+                Page {info.page}
               </p>
             )}
           </div>
@@ -97,12 +97,12 @@ export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
         {/* Body */}
         <div className="flex-1 overflow-y-auto bg-[#f7ebd4] p-4 text-center">
           {loading ? (
-            <div className="flex h-64 items-center justify-center gap-2 text-sm text-[#3b2a1a]">
+            <div className="flex h-64 items-center justify-center gap-2 text-sm font-medium text-[#2a1a0e]">
               <Loader2 className="h-5 w-5 animate-spin text-[#b8862f]" />
               Rendering scanned page...
             </div>
           ) : error ? (
-            <div className="rounded-lg border border-[#b8862f]/45 bg-[#faf0da] p-4 text-sm text-[#6b1e1e]">
+            <div className="rounded-lg border border-[#b8862f]/45 bg-[#faf0da] p-4 text-sm font-medium text-[#6b1e1e]">
               {error}
             </div>
           ) : (

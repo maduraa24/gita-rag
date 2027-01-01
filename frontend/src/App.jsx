@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  Bookmark,
   Check,
   ChevronDown,
   ChevronUp,
@@ -10,8 +11,10 @@ import {
   Send,
   SquarePen,
   ThumbsDown,
-  ThumbsUp
+  ThumbsUp,
+  X
 } from "lucide-react";
+import BookmarksPanel, { formatPrintedPageLabel } from "./components/BookmarksPanel.jsx";
 import FallingFlora from "./components/FallingFlora.jsx";
 import IntroOverlay from "./components/IntroOverlay.jsx";
 import ScannedPageModal from "./components/ScannedPageModal.jsx";
@@ -28,6 +31,7 @@ const EXAMPLE_QUESTIONS = [
 const INTRO_SESSION_KEY = "gita_intro_done";
 const SIDEBAR_OPEN_KEY = "gita_sidebar_open";
 const FONT_SCALE_KEY = "gita_font_scale";
+const BOOKMARKS_KEY = "gita_bookmarks";
 
 function replaceBlessedLord(text) {
   if (!text) return text;
@@ -76,15 +80,12 @@ function FormattedText({ text, fontSize }) {
   let i = 0;
 
   while (i < lines.length) {
-    const raw = lines[i];
-    const trimmed = raw.trim();
-
+    const trimmed = lines[i].trim();
     if (!trimmed) {
       i++;
       continue;
     }
 
-    // Headings (#, ##, ###)
     const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
     if (hMatch) {
       blocks.push(
@@ -99,7 +100,6 @@ function FormattedText({ text, fontSize }) {
       continue;
     }
 
-    // Unordered list (* item or - item)
     if (/^[-*]\s+/.test(trimmed)) {
       const items = [];
       while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
@@ -118,7 +118,6 @@ function FormattedText({ text, fontSize }) {
       continue;
     }
 
-    // Ordered list (1. item)
     if (/^\d+\.\s+/.test(trimmed)) {
       const items = [];
       while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
@@ -137,7 +136,6 @@ function FormattedText({ text, fontSize }) {
       continue;
     }
 
-    // Regular paragraph (combine consecutive plain lines)
     const paraLines = [];
     while (
       i < lines.length &&
@@ -171,16 +169,17 @@ function FormattedText({ text, fontSize }) {
   );
 }
 
-function MessageActions({ msg, userQuestion }) {
+function MessageActions({ msg, userQuestion, isBookmarked, onToggleBookmark }) {
   const [copied, setCopied] = useState(false);
   const [rating, setRating] = useState(msg.feedback || null);
 
+  const bmId = `answer:${msg.id}`;
+  const saved = isBookmarked(bmId);
+
   const handleCopy = async () => {
     const refs = (msg.sources || []).map((s) => {
-      const p = s.pdf_page_start === s.pdf_page_end
-        ? `p. ${s.pdf_page_start}`
-        : `pp. ${s.pdf_page_start}–${s.pdf_page_end}`;
-      return `${s.label} (${p})`;
+      const pStr = formatPrintedPageLabel(s.printed_page_start, s.printed_page_end);
+      return pStr ? `${s.label} (${pStr})` : s.label;
     });
     const fullText = refs.length
       ? `${msg.content}\n\nReferences: ${refs.join(", ")}`
@@ -220,6 +219,18 @@ function MessageActions({ msg, userQuestion }) {
     }
   };
 
+  const handleBookmark = () => {
+    onToggleBookmark({
+      id: bmId,
+      kind: "answer",
+      title: userQuestion || "Saved answer",
+      snippet: (msg.content || "").replace(/[*#`]/g, "").slice(0, 140),
+      question: userQuestion || "",
+      answer: msg.content || "",
+      sources: msg.sources || []
+    });
+  };
+
   return (
     <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[#b8862f]/25 pt-2.5">
       <button
@@ -238,6 +249,20 @@ function MessageActions({ msg, userQuestion }) {
             Copy
           </>
         )}
+      </button>
+
+      <button
+        type="button"
+        onClick={handleBookmark}
+        aria-label={saved ? "Remove answer bookmark" : "Bookmark answer"}
+        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11.5px] font-semibold transition ${
+          saved
+            ? "border-[#6b1e1e]/60 bg-[#6b1e1e]/15 text-[#6b1e1e]"
+            : "border-[#b8862f]/40 bg-[#faf0da]/55 text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#faf0da]/80"
+        }`}
+      >
+        <Bookmark className={`h-3.5 w-3.5 ${saved ? "fill-[#6b1e1e]" : "text-[#b8862f]"}`} />
+        {saved ? "Saved" : "Save"}
       </button>
 
       <button
@@ -273,7 +298,7 @@ function MessageActions({ msg, userQuestion }) {
   );
 }
 
-function SourcesAccordion({ sources, onOpenScan }) {
+function SourcesAccordion({ sources, onOpenScan, isBookmarked, onToggleBookmark }) {
   const [open, setOpen] = useState(false);
   if (!sources || sources.length === 0) return null;
 
@@ -295,24 +320,59 @@ function SourcesAccordion({ sources, onOpenScan }) {
       {open && (
         <div className="mt-3 space-y-2.5">
           {sources.map((src, idx) => {
-            const ps = src.pdf_page_start;
-            const pe = src.pdf_page_end;
-            const pageLabel = ps === pe ? `Page ${ps}` : `Pages ${ps}–${pe}`;
+            const pdfPageStart = src.pdf_page_start;
+            const printedStart = src.printed_page_start;
+            const printedEnd = src.printed_page_end;
+            const pageLabel = formatPrintedPageLabel(printedStart, printedEnd);
+            const scanBtnLabel = printedStart
+              ? `View scanned page (p. ${printedStart})`
+              : "View scanned page";
             const verseText =
               src.verse_start === src.verse_end
                 ? `Ch. ${src.chapter}, v. ${src.verse_start}`
                 : `Ch. ${src.chapter}, vv. ${src.verse_start}–${src.verse_end}`;
+            const bmId = `verse:${src.chapter}:${src.verse_start}-${src.verse_end}`;
+            const saved = isBookmarked(bmId);
 
             return (
               <div
                 key={`${src.label}-${idx}`}
                 className="parchment-source rounded-xl p-3.5 text-[#2a1a0e]"
               >
-                <div className="font-heading text-[15px] font-bold text-[#6b1e1e]">
-                  {src.label}{" "}
-                  <span className="font-sans text-xs font-medium text-[#2a1a0e]/80">
-                    ({verseText}) &middot; {pageLabel}
-                  </span>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-heading text-[15px] font-bold text-[#6b1e1e]">
+                    {src.label}{" "}
+                    <span className="font-sans text-xs font-medium text-[#2a1a0e]/80">
+                      ({verseText}){pageLabel ? ` · ${pageLabel}` : ""}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={saved ? `Remove bookmark ${src.label}` : `Bookmark ${src.label}`}
+                    onClick={() =>
+                      onToggleBookmark({
+                        id: bmId,
+                        kind: "verse",
+                        title: src.label,
+                        snippet: src.translation,
+                        chapter: src.chapter,
+                        verse: src.verse_start,
+                        verse_start: src.verse_start,
+                        verse_end: src.verse_end,
+                        pdf_page_start: src.pdf_page_start,
+                        pdf_page_end: src.pdf_page_end,
+                        printed_page_start: printedStart,
+                        printed_page_end: printedEnd
+                      })
+                    }
+                    className={`shrink-0 rounded-full border p-1.5 transition ${
+                      saved
+                        ? "border-[#6b1e1e]/55 bg-[#6b1e1e]/12 text-[#6b1e1e]"
+                        : "border-[#b8862f]/40 bg-[#faf0da]/60 text-[#b8862f] hover:border-[#b8862f]"
+                    }`}
+                  >
+                    <Bookmark className={`h-3.5 w-3.5 ${saved ? "fill-[#6b1e1e]" : ""}`} />
+                  </button>
                 </div>
                 <p className="mt-1.5 text-[13.5px] font-medium leading-relaxed text-[#2a1a0e]">
                   <strong className="font-semibold text-[#6b1e1e]">Translation: </strong>
@@ -330,17 +390,102 @@ function SourcesAccordion({ sources, onOpenScan }) {
                 )}
                 <button
                   type="button"
-                  onClick={() => onOpenScan({ page: ps, label: src.label })}
+                  onClick={() => onOpenScan({ page: pdfPageStart, label: src.label })}
                   className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-[#b8862f]/55 bg-[#faf0da]/70 px-3 py-1 text-xs font-semibold text-[#6b1e1e] transition hover:border-[#b8862f] hover:bg-[#fff8ea]"
                 >
                   <FileText className="h-3.5 w-3.5 text-[#b8862f]" />
-                  View scanned page (p. {ps})
+                  {scanBtnLabel}
                 </button>
               </div>
             );
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+function SavedAnswerModal({ bookmark, fontSize, onClose, onOpenScan, onRemove }) {
+  useEffect(() => {
+    if (!bookmark) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [bookmark, onClose]);
+
+  if (!bookmark) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/60 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-[#b8862f]/35 bg-[#f1e3c6] px-5 py-3.5">
+          <div className="min-w-0">
+            <div className="text-[10.5px] font-semibold uppercase tracking-widest text-[#8b5e24]">
+              Bookmarked Answer
+            </div>
+            <h3 className="font-heading truncate text-xl font-bold text-[#6b1e1e]">
+              {bookmark.question || "Saved answer"}
+            </h3>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onRemove(bookmark.id);
+                onClose();
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-[#6b1e1e]/40 bg-[#faf0da] px-3 py-1 text-xs font-semibold text-[#6b1e1e] transition hover:bg-[#6b1e1e]/10"
+            >
+              Remove
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close bookmarked answer"
+              className="rounded-lg border border-[#b8862f]/50 bg-[#faf0da] p-1.5 text-[#6b1e1e]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-6 py-5">
+          <FormattedText text={bookmark.answer} fontSize={fontSize} />
+          {bookmark.sources && bookmark.sources.length > 0 && (
+            <div className="mt-5 border-t border-[#b8862f]/30 pt-4">
+              <div className="font-heading mb-2 text-xs font-bold uppercase tracking-wider text-[#6b1e1e]">
+                Referenced Verses
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {bookmark.sources.map((s, idx) => {
+                  const pStr = formatPrintedPageLabel(s.printed_page_start, s.printed_page_end);
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenScan({ page: s.pdf_page_start, label: s.label });
+                      }}
+                      className="rounded-full border border-[#b8862f]/50 bg-[#f7ebd2] px-3 py-1 text-xs font-semibold text-[#6b1e1e] hover:border-[#b8862f]"
+                    >
+                      {s.label}{pStr ? ` · ${pStr}` : ""}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -355,6 +500,15 @@ export default function App() {
     const saved = localStorage.getItem(SIDEBAR_OPEN_KEY);
     return saved === null ? true : saved === "1";
   });
+  const [bookmarksOpen, setBookmarksOpen] = useState(false); // closed by default
+  const [bookmarks, setBookmarks] = useState(() => {
+    try {
+      const raw = localStorage.getItem(BOOKMARKS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
   const [fontSize, setFontSize] = useState(() => {
     const saved = Number(localStorage.getItem(FONT_SCALE_KEY));
     return saved >= 13 && saved <= 20 ? saved : 15;
@@ -365,9 +519,18 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [openScan, setOpenScan] = useState(null);
   const [verseReaderRef, setVerseReaderRef] = useState(null);
+  const [savedAnswerModal, setSavedAnswerModal] = useState(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const bottomRef = useRef(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(bookmarks));
+    } catch {
+      // ignore storage quota issues
+    }
+  }, [bookmarks]);
 
   useEffect(() => {
     fetch("/api/shloka-of-the-day")
@@ -381,6 +544,29 @@ export default function App() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isLoading]);
+
+  const isBookmarked = (id) => bookmarks.some((b) => b.id === id);
+
+  const toggleBookmark = (item) => {
+    setBookmarks((prev) =>
+      prev.some((b) => b.id === item.id)
+        ? prev.filter((b) => b.id !== item.id)
+        : [item, ...prev]
+    );
+  };
+
+  const removeBookmark = (id) => {
+    setBookmarks((prev) => prev.filter((b) => b.id !== id));
+  };
+
+  const openBookmark = (bm) => {
+    if (bm.kind === "answer") {
+      setSavedAnswerModal(bm);
+    } else {
+      setVerseReaderRef({ chapter: bm.chapter, verse: bm.verse_start ?? bm.verse });
+    }
+    if (window.innerWidth < 1024) setBookmarksOpen(false);
+  };
 
   const toggleDesktopSidebar = () => {
     setDesktopSidebarOpen((prev) => {
@@ -418,7 +604,7 @@ export default function App() {
       .filter((m) => !m.error)
       .map((m) => ({ role: m.role, content: m.content }));
 
-    setMessages((prev) => [...prev, { role: "user", content: question }]);
+    setMessages((prev) => [...prev, { id: `${Date.now()}-u`, role: "user", content: question }]);
     setIsLoading(true);
 
     try {
@@ -434,6 +620,7 @@ export default function App() {
       setMessages((prev) => [
         ...prev,
         {
+          id: `${Date.now()}-a`,
           role: "assistant",
           content: data.is_busy
             ? "Gemini is currently busy or rate-limited. Please wait a moment and try again."
@@ -447,6 +634,7 @@ export default function App() {
       setMessages((prev) => [
         ...prev,
         {
+          id: `${Date.now()}-e`,
           role: "assistant",
           content:
             err.message ||
@@ -469,6 +657,7 @@ export default function App() {
           shloka={shloka}
           onClearChat={handleClearChat}
           onReadVerse={(chapter, verse) => setVerseReaderRef({ chapter, verse })}
+          onOpenShloka={(s) => setVerseReaderRef({ ...s, verse: s.verse_start, isShlokaOfDay: true })}
           desktopOpen={desktopSidebarOpen}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
@@ -491,13 +680,11 @@ export default function App() {
             <div className="sarathi-vignette absolute inset-0" />
           </div>
 
-          {/* Very few slow edge petals scoped strictly to the painting margins */}
           {introDone && <FallingFlora active={true} zIndexClass="z-[5]" />}
 
           {/* Slim see-through header */}
           <header className="sarathi-header relative z-20 flex h-12 shrink-0 items-center justify-between px-3 sm:px-5">
-            <div className="flex items-center gap-2.5">
-              {/* Desktop sidebar collapse toggle */}
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={toggleDesktopSidebar}
@@ -506,7 +693,6 @@ export default function App() {
               >
                 <PanelLeft className="h-4 w-4" />
               </button>
-              {/* Mobile drawer toggle */}
               <button
                 type="button"
                 onClick={() => setMobileSidebarOpen(true)}
@@ -516,7 +702,6 @@ export default function App() {
                 <PanelLeft className="h-4 w-4" />
               </button>
 
-              {/* Show "Gita Sarathi" ONLY when the sidebar is closed (always on mobile since drawer starts closed) */}
               <span
                 className={`font-heading text-xl font-bold tracking-tight text-[#6b1e1e] ${
                   desktopSidebarOpen ? "lg:hidden" : "inline-block"
@@ -529,11 +714,28 @@ export default function App() {
             <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
+                onClick={() => setBookmarksOpen((v) => !v)}
+                aria-label="Toggle bookmarks panel"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition ${
+                  bookmarksOpen
+                    ? "border-[#6b1e1e]/55 bg-[#6b1e1e]/12 text-[#6b1e1e]"
+                    : "border-[#b8862f]/45 bg-[#faf0da]/55 text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#faf0da]/80"
+                }`}
+              >
+                <Bookmark className={`h-3.5 w-3.5 ${bookmarks.length > 0 ? "fill-[#b8862f] text-[#b8862f]" : "text-[#b8862f]"}`} />
+                <span className="hidden sm:inline">Bookmarks</span>
+                <span className="rounded-full bg-[#6b1e1e]/12 px-1.5 text-[10.5px] font-bold text-[#6b1e1e]">
+                  {bookmarks.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleClearChat}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#b8862f]/45 bg-[#faf0da]/55 px-3 text-xs font-semibold text-[#6b1e1e] transition hover:border-[#b8862f] hover:bg-[#faf0da]/80"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#b8862f]/45 bg-[#faf0da]/55 px-2.5 text-xs font-semibold text-[#6b1e1e] transition hover:border-[#b8862f] hover:bg-[#faf0da]/80 sm:px-3"
               >
                 <SquarePen className="h-3.5 w-3.5 text-[#b8862f]" />
-                <span>New chat</span>
+                <span className="hidden sm:inline">New chat</span>
               </button>
 
               <div className="inline-flex h-8 items-center overflow-hidden rounded-full border border-[#b8862f]/45 bg-[#faf0da]/55">
@@ -563,7 +765,7 @@ export default function App() {
           {/* MOBILE: Painting top banner */}
           <div
             aria-hidden="true"
-            className="relative z-0 h-[195px] w-full shrink-0 overflow-hidden sm:h-[245px] lg:hidden"
+            className="relative z-0 h-[190px] w-full shrink-0 overflow-hidden sm:h-[240px] lg:hidden"
           >
             <img
               src="/assets/bg.png"
@@ -573,121 +775,151 @@ export default function App() {
             <div className="sarathi-banner-fade absolute inset-0" />
           </div>
 
-          {/* Chat Column: anchored left/center on desktop (max-width 680px), leaving the chariot clear */}
-          <div className="relative z-10 flex min-h-0 flex-1 flex-col">
-            <div
-              className={`flex-1 overflow-y-auto px-4 pb-10 pt-3 sm:px-6 lg:pl-12 lg:pr-10 lg:pt-6 xl:pl-14 ${
-                messages.length > 0 ? "messages-scroll-mask" : "messages-scroll-mask-bottom"
-              }`}
-            >
-              <div className="w-full max-w-[680px] lg:max-w-[540px] xl:max-w-[680px]">
-                {messages.length === 0 ? (
-                  <div className="flex flex-col items-start pt-1 lg:pt-6">
-                    <div className="parchment-surface w-full max-w-[520px] rounded-[24px] px-6 py-5 sm:px-7 sm:py-6">
-                      <h2 className="font-heading text-3xl font-bold tracking-tight text-[#6b1e1e] sm:text-[34px]">
-                        Gita Sarathi
-                      </h2>
-                      <p className="mt-1 text-[15px] font-medium text-[#2a1a0e]">
-                        Ask, and let the Gita guide you
-                      </p>
-                      <div className="mt-3.5 h-px w-12 bg-[#b8862f]/70" />
-                      <div className="mt-4 flex flex-wrap gap-2">
-                        {EXAMPLE_QUESTIONS.map((q) => (
-                          <button
-                            key={q}
-                            type="button"
-                            disabled={isLoading}
-                            onClick={() => submitQuestion(q)}
-                            className="parchment-chip rounded-full px-3.5 py-1.5 text-left text-[12.5px] font-medium text-[#2a1a0e] disabled:opacity-50"
-                          >
-                            {q}
-                          </button>
-                        ))}
+          {/* Middle row: chat column + right collapsible bookmarks panel */}
+          <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div
+                className={`flex-1 overflow-y-auto px-4 pb-10 pt-3 sm:px-6 lg:pl-12 lg:pr-10 lg:pt-6 xl:pl-14 ${
+                  messages.length > 0 ? "messages-scroll-mask" : "messages-scroll-mask-bottom"
+                }`}
+              >
+                <div className="w-full max-w-[680px] lg:max-w-[540px] xl:max-w-[680px]">
+                  {messages.length === 0 ? (
+                    <div className="flex flex-col items-start pt-1 lg:pt-6">
+                      <div className="parchment-surface w-full max-w-[520px] rounded-[24px] px-6 py-5 sm:px-7 sm:py-6">
+                        <h2 className="font-heading text-3xl font-bold tracking-tight text-[#6b1e1e] sm:text-[34px]">
+                          Gita Sarathi
+                        </h2>
+                        <p className="mt-1 text-[15px] font-medium text-[#2a1a0e]">
+                          Ask, and let the Gita guide you
+                        </p>
+                        <div className="mt-3.5 h-px w-12 bg-[#b8862f]/70" />
+                        <div className="mt-4 flex flex-wrap gap-2">
+                          {EXAMPLE_QUESTIONS.map((q) => (
+                            <button
+                              key={q}
+                              type="button"
+                              disabled={isLoading}
+                              onClick={() => submitQuestion(q)}
+                              className="parchment-chip rounded-full px-3.5 py-1.5 text-left text-[12.5px] font-medium text-[#2a1a0e] disabled:opacity-50"
+                            >
+                              {q}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ) : (
-                  <div className="space-y-4 pb-4 pt-3">
-                    {messages.map((msg, idx) => {
-                      const prevUserQ =
-                        msg.role === "assistant" && idx > 0 && messages[idx - 1].role === "user"
-                          ? messages[idx - 1].content
-                          : "";
-                      return (
-                        <div
-                          key={idx}
-                          className={`rounded-[22px] px-5 py-4 ${
-                            msg.role === "user"
-                              ? "parchment-surface-user ml-auto max-w-[86%]"
-                              : "parchment-surface-answer"
-                          }`}
-                        >
-                          <div className="mb-2 flex items-center gap-2.5">
-                            {msg.role === "assistant" && (
-                              <img
-                                src="/assets/krishna_avatar.png"
-                                alt="Krishna"
-                                className="h-8 w-8 rounded-full border border-[#b8862f]/80 object-cover shadow-sm"
-                              />
+                  ) : (
+                    <div className="space-y-4 pb-4 pt-3">
+                      {messages.map((msg, idx) => {
+                        const prevUserQ =
+                          msg.role === "assistant" && idx > 0 && messages[idx - 1].role === "user"
+                            ? messages[idx - 1].content
+                            : "";
+                        return (
+                          <div
+                            key={msg.id || idx}
+                            className={`rounded-[22px] px-5 py-4 ${
+                              msg.role === "user"
+                                ? "parchment-surface-user ml-auto max-w-[86%]"
+                                : "parchment-surface-answer"
+                            }`}
+                          >
+                            <div className="mb-2 flex items-center gap-2.5">
+                              {msg.role === "assistant" && (
+                                <img
+                                  src="/assets/krishna_avatar.png"
+                                  alt="Krishna"
+                                  className="h-8 w-8 rounded-full border border-[#b8862f]/80 object-cover shadow-sm"
+                                />
+                              )}
+                              <h3 className="font-heading text-sm font-bold tracking-wider text-[#6b1e1e] uppercase">
+                                {msg.role === "user" ? "You" : "Gita Sarathi"}
+                              </h3>
+                            </div>
+                            <FormattedText text={msg.content} fontSize={fontSize} />
+                            {msg.role === "assistant" && !msg.error && (
+                              <>
+                                <MessageActions
+                                  msg={msg}
+                                  userQuestion={prevUserQ}
+                                  isBookmarked={isBookmarked}
+                                  onToggleBookmark={toggleBookmark}
+                                />
+                                <SourcesAccordion
+                                  sources={msg.sources}
+                                  onOpenScan={setOpenScan}
+                                  isBookmarked={isBookmarked}
+                                  onToggleBookmark={toggleBookmark}
+                                />
+                              </>
                             )}
-                            <h3 className="font-heading text-sm font-bold tracking-wider text-[#6b1e1e] uppercase">
-                              {msg.role === "user" ? "You" : "Gita Sarathi"}
-                            </h3>
                           </div>
-                          <FormattedText text={msg.content} fontSize={fontSize} />
-                          {msg.role === "assistant" && !msg.error && (
-                            <>
-                              <MessageActions msg={msg} userQuestion={prevUserQ} />
-                              <SourcesAccordion sources={msg.sources} onOpenScan={setOpenScan} />
-                            </>
-                          )}
+                        );
+                      })}
+
+                      {isLoading && (
+                        <div className="parchment-surface inline-flex items-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-medium text-[#2a1a0e]">
+                          <Loader2 className="h-4 w-4 animate-spin text-[#b8862f]" />
+                          Seeking guidance from Bhagavad-gita As It Is...
                         </div>
-                      );
-                    })}
+                      )}
 
-                    {isLoading && (
-                      <div className="parchment-surface inline-flex items-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-medium text-[#2a1a0e]">
-                        <Loader2 className="h-4 w-4 animate-spin text-[#b8862f]" />
-                        Seeking guidance from Bhagavad-gita As It Is...
-                      </div>
-                    )}
+                      <div ref={bottomRef} />
+                    </div>
+                  )}
+                </div>
+              </div>
 
-                    <div ref={bottomRef} />
-                  </div>
-                )}
+              {/* Rounded see-through parchment input bar */}
+              <div className="shrink-0 px-4 pb-5 pt-1 sm:px-6 lg:pl-12 lg:pr-10 lg:pb-6 xl:pl-14">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    submitQuestion();
+                  }}
+                  className="parchment-surface flex w-full max-w-[680px] items-center gap-2 rounded-full py-1.5 pl-5 pr-2 lg:max-w-[540px] xl:max-w-[680px]"
+                >
+                  <input
+                    type="text"
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    placeholder="Ask a question or verse (e.g. BG 2.47)"
+                    disabled={isLoading}
+                    className="min-w-0 flex-1 bg-transparent py-2 text-[14px] font-medium text-[#2a1a0e] placeholder-[#2a1a0e]/60 focus:outline-none sm:text-[14.5px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isLoading || !input.trim()}
+                    aria-label="Send question"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#6b1e1e] text-[#faf0da] shadow-sm transition hover:bg-[#822626] disabled:opacity-45"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                </form>
               </div>
             </div>
 
-            {/* Rounded see-through parchment input bar */}
-            <div className="shrink-0 px-4 pb-5 pt-1 sm:px-6 lg:pl-12 lg:pr-10 lg:pb-6 xl:pl-14">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  submitQuestion();
-                }}
-                className="parchment-surface flex w-full max-w-[680px] items-center gap-2 rounded-full py-1.5 pl-5 pr-2 lg:max-w-[540px] xl:max-w-[680px]"
-              >
-                <input
-                  type="text"
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  placeholder="Ask a question or verse (e.g. BG 2.47)"
-                  disabled={isLoading}
-                  className="min-w-0 flex-1 bg-transparent py-2 text-[14px] font-medium text-[#2a1a0e] placeholder-[#2a1a0e]/60 focus:outline-none sm:text-[14.5px]"
-                />
-                <button
-                  type="submit"
-                  disabled={isLoading || !input.trim()}
-                  aria-label="Send question"
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#6b1e1e] text-[#faf0da] shadow-sm transition hover:bg-[#822626] disabled:opacity-45"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              </form>
-            </div>
+            <BookmarksPanel
+              bookmarks={bookmarks}
+              open={bookmarksOpen}
+              onClose={() => setBookmarksOpen(false)}
+              onOpenItem={openBookmark}
+              onRemoveItem={removeBookmark}
+              variant="desktop"
+            />
           </div>
         </main>
       </div>
+
+      <BookmarksPanel
+        bookmarks={bookmarks}
+        open={bookmarksOpen}
+        onClose={() => setBookmarksOpen(false)}
+        onOpenItem={openBookmark}
+        onRemoveItem={removeBookmark}
+        variant="mobile"
+      />
 
       <ScannedPageModal
         pageState={openScan}
@@ -699,6 +931,16 @@ export default function App() {
         verseRef={verseReaderRef}
         onClose={() => setVerseReaderRef(null)}
         onOpenScan={setOpenScan}
+        isBookmarked={isBookmarked}
+        onToggleBookmark={toggleBookmark}
+      />
+
+      <SavedAnswerModal
+        bookmark={savedAnswerModal}
+        fontSize={fontSize}
+        onClose={() => setSavedAnswerModal(null)}
+        onOpenScan={setOpenScan}
+        onRemove={removeBookmark}
       />
     </>
   );

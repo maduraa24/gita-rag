@@ -13,7 +13,7 @@ export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
     setError(null);
     fetch(`/api/page/${pageState.page}/info`)
       .then((res) => {
-        if (!res.ok) throw new Error(`Page ${pageState.page} could not be found.`);
+        if (!res.ok) throw new Error("Scanned page could not be found.");
         return res.json();
       })
       .then((data) => {
@@ -43,6 +43,8 @@ export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
 
   if (!pageState) return null;
 
+  const printed = info?.printed_page;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6"
@@ -52,15 +54,15 @@ export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
         className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/55 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header — no file paths shown */}
+        {/* Header — printed page number only (never PDF page or file path) */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#b8862f]/35 bg-[#f1e3c6] px-4 py-3">
           <div>
             <h3 className="font-heading text-lg font-bold text-[#6b1e1e]">
               {pageState.label} — Scanned 1972 Edition
             </h3>
-            {info && (
+            {printed && (
               <p className="text-xs font-medium text-[#2a1a0e]/80">
-                Page {info.page}
+                Page {printed}
               </p>
             )}
           </div>
@@ -108,7 +110,7 @@ export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
           ) : (
             <img
               src={`/api/page/${pageState.page}`}
-              alt={`${pageState.label} scanned page ${pageState.page}`}
+              alt={printed ? `${pageState.label} page ${printed}` : `${pageState.label} scanned page`}
               className="mx-auto max-w-full rounded-lg border border-[#b8862f]/45 shadow-md"
             />
           )}

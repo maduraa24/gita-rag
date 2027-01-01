@@ -20,6 +20,7 @@ import search as retriever
 
 BASE_DIR = Path(__file__).resolve().parent
 PAGE_MAP_PATH = BASE_DIR / "data" / "page_map.json"
+PRINTED_PAGES_PATH = BASE_DIR / "data" / "printed_pages.json"
 VERSES_PATH = BASE_DIR / "data" / "verses.jsonl"
 FEEDBACK_PATH = BASE_DIR / "data" / "feedback.jsonl"
 SHLOKA_CROPS_DIR = BASE_DIR / "data" / "shloka_crops"
@@ -66,6 +67,19 @@ def _load_page_map() -> dict:
 
 
 @lru_cache(maxsize=1)
+def _load_printed_pages() -> dict:
+    if not PRINTED_PAGES_PATH.is_file():
+        return {}
+    return json.loads(PRINTED_PAGES_PATH.read_text(encoding="utf-8"))
+
+
+def _printed_page(pdf_page: int | None) -> str | None:
+    if pdf_page is None:
+        return None
+    return _load_printed_pages().get(str(pdf_page))
+
+
+@lru_cache(maxsize=1)
 def _load_daily_verses() -> list[dict]:
     by_key = {}
     with VERSES_PATH.open("r", encoding="utf-8") as f:
@@ -97,13 +111,14 @@ def _render_scanned_page_png(pdf_path: str, pdf_page: int, dpi: int = 150) -> by
 def _warm_resources() -> None:
     """Preload search index/models and static JSON maps on server startup."""
     _load_page_map()
+    _load_printed_pages()
     _load_daily_verses()
     retriever._load_resources()
 
 
 @app.get("/api/shloka-of-the-day")
 def shloka_of_the_day() -> dict:
-    """Return one curated verse (Devanagari image + translation) chosen by Asia/Kolkata date."""
+    """Return one curated verse (Devanagari image, translation, full purport, page info)."""
     verses = _load_daily_verses()
     if not verses:
         raise HTTPException(status_code=404, detail="No verses available")
@@ -114,6 +129,7 @@ def shloka_of_the_day() -> dict:
     vs, ve = rec["verse_start"], rec["verse_end"]
     label = f"BG {ch}.{vs}" if vs == ve else f"BG {ch}.{vs}–{ve}"
     crop_file = rec.get("crop_file")
+    ps, pe = rec.get("pdf_page_start"), rec.get("pdf_page_end")
     return {
         "date_ist": today_ist,
         "chapter": ch,
@@ -121,7 +137,12 @@ def shloka_of_the_day() -> dict:
         "verse_end": ve,
         "label": label,
         "translation": _display_krishna_wording(rec["translation"]),
+        "purport": _display_krishna_wording(rec.get("purport", "")),
         "sanskrit_image": f"/shlokas/{crop_file}" if crop_file else None,
+        "pdf_page_start": ps,
+        "pdf_page_end": pe,
+        "printed_page_start": _printed_page(ps),
+        "printed_page_end": _printed_page(pe),
     }
 
 
@@ -138,6 +159,8 @@ def chat(req: ChatRequest) -> dict:
             **src,
             "translation": _display_krishna_wording(src.get("translation", "")),
             "purport_excerpt": _display_krishna_wording(src.get("purport_excerpt", "")),
+            "printed_page_start": _printed_page(src.get("pdf_page_start")),
+            "printed_page_end": _printed_page(src.get("pdf_page_end")),
         }
         for src in out.get("sources", [])
     ]
@@ -172,6 +195,8 @@ def read_verse(chapter: int, verse: int) -> dict:
         if rec["chapter"] == chapter and rec["verse_start"] <= verse <= rec["verse_end"]:
             vs, ve = rec["verse_start"], rec["verse_end"]
             label = f"BG {chapter}.{vs}" if vs == ve else f"BG {chapter}.{vs}–{ve}"
+            ps, pe = rec["pdf_page_start"], rec["pdf_page_end"]
+            crop_path = SHLOKA_CROPS_DIR / f"{chapter}_{vs}.png"
             return {
                 "chapter": chapter,
                 "verse_start": vs,
@@ -179,8 +204,11 @@ def read_verse(chapter: int, verse: int) -> dict:
                 "label": label,
                 "translation": _display_krishna_wording(rec.get("translation", "")),
                 "purport": _display_krishna_wording(rec.get("purport", "")),
-                "pdf_page_start": rec["pdf_page_start"],
-                "pdf_page_end": rec["pdf_page_end"],
+                "sanskrit_image": f"/shlokas/{chapter}_{vs}.png" if crop_path.is_file() else None,
+                "pdf_page_start": ps,
+                "pdf_page_end": pe,
+                "printed_page_start": _printed_page(ps),
+                "printed_page_end": _printed_page(pe),
             }
     raise HTTPException(status_code=404, detail=f"Verse {chapter}.{verse} not found")
 
@@ -210,8 +238,7 @@ def scanned_page_info(cont_page: int) -> dict:
         raise HTTPException(status_code=404, detail=f"Page {cont_page} is not listed in page_map.json")
     return {
         "page": cont_page,
-        "pdf": entry["pdf"],
-        "pdf_page": entry["pdf_page"],
+        "printed_page": _printed_page(cont_page),
         "has_prev": str(cont_page - 1) in page_map,
         "has_next": str(cont_page + 1) in page_map,
     }

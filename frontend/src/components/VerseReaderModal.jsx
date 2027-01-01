@@ -1,16 +1,31 @@
 import React, { useEffect, useState } from "react";
-import { FileText, Loader2, X } from "lucide-react";
+import { Bookmark, FileText, Loader2, X } from "lucide-react";
+import { formatPrintedPageLabel } from "./BookmarksPanel.jsx";
 
-export default function VerseReaderModal({ verseRef, onClose, onOpenScan }) {
+export default function VerseReaderModal({
+  verseRef,
+  onClose,
+  onOpenScan,
+  isBookmarked,
+  onToggleBookmark
+}) {
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     if (!verseRef) return;
+    // If full verse data was passed directly (e.g. Shloka of the Day), render immediately!
+    if (verseRef.translation !== undefined && verseRef.purport !== undefined) {
+      setData(verseRef);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setData(null);
     fetch(`/api/verse/${verseRef.chapter}/${verseRef.verse}`)
       .then((res) => {
         if (!res.ok) throw new Error(`Verse ${verseRef.chapter}.${verseRef.verse} not found.`);
@@ -34,55 +49,101 @@ export default function VerseReaderModal({ verseRef, onClose, onOpenScan }) {
   }, [verseRef]);
 
   useEffect(() => {
+    if (!verseRef) return;
     const onKey = (e) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [verseRef, onClose]);
 
   if (!verseRef) return null;
 
+  const ch = data?.chapter ?? verseRef.chapter;
+  const vs = data?.verse_start ?? verseRef.verse;
+  const ve = data?.verse_end ?? verseRef.verse;
+  const verseHeading =
+    vs === ve ? `Chapter ${ch}, Verse ${vs}` : `Chapter ${ch}, Verses ${vs}–${ve}`;
+  const label = data?.label || (vs === ve ? `BG ${ch}.${vs}` : `BG ${ch}.${vs}–${ve}`);
+  const pageText = data ? formatPrintedPageLabel(data.printed_page_start, data.printed_page_end) : "";
+  const saved = data ? isBookmarked(`verse:${ch}:${vs}-${ve}`) : false;
+
+  const handleBookmarkClick = () => {
+    if (!data) return;
+    onToggleBookmark({
+      id: `verse:${ch}:${vs}-${ve}`,
+      kind: "verse",
+      title: label,
+      snippet: data.translation,
+      chapter: ch,
+      verse: vs,
+      verse_start: vs,
+      verse_end: ve,
+      pdf_page_start: data.pdf_page_start,
+      pdf_page_end: data.pdf_page_end,
+      printed_page_start: data.printed_page_start,
+      printed_page_end: data.printed_page_end,
+      sanskrit_image: data.sanskrit_image || null
+    });
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/50 p-3 backdrop-blur-sm sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/55 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/60 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-2 border-b border-[#b8862f]/35 bg-[#f1e3c6] px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#b8862f]/35 bg-[#f1e3c6] px-5 py-4">
           <div>
-            <h3 className="font-heading text-xl font-bold text-[#6b1e1e]">
-              {data ? data.label : `BG ${verseRef.chapter}.${verseRef.verse}`}
+            {verseRef.isShlokaOfDay && (
+              <div className="text-[10.5px] font-semibold uppercase tracking-widest text-[#8b5e24]">
+                Shloka of the Day
+              </div>
+            )}
+            <h3 className="font-heading text-2xl font-bold leading-tight text-[#6b1e1e]">
+              {verseHeading}
             </h3>
-            {data && (
-              <p className="text-xs font-medium text-[#2a1a0e]/75">
-                {data.pdf_page_start === data.pdf_page_end
-                  ? `Page ${data.pdf_page_start}`
-                  : `Pages ${data.pdf_page_start}–${data.pdf_page_end}`}
-              </p>
+            {pageText && (
+              <p className="mt-0.5 text-xs font-medium text-[#2a1a0e]/75">{pageText}</p>
             )}
           </div>
-          <div className="flex items-center gap-2">
+
+          <div className="flex flex-wrap items-center gap-2">
             {data && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenScan({ page: data.pdf_page_start, label: data.label });
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#b8862f]/55 bg-[#faf0da] px-3 py-1.5 text-xs font-semibold text-[#6b1e1e] transition hover:border-[#b8862f] hover:bg-[#fff8ea]"
-              >
-                <FileText className="h-3.5 w-3.5 text-[#b8862f]" />
-                View scanned page
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleBookmarkClick}
+                  aria-label={saved ? "Remove bookmark" : "Bookmark verse"}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                    saved
+                      ? "border-[#6b1e1e]/60 bg-[#6b1e1e]/12 text-[#6b1e1e]"
+                      : "border-[#b8862f]/55 bg-[#faf0da] text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#fff8ea]"
+                  }`}
+                >
+                  <Bookmark className={`h-3.5 w-3.5 ${saved ? "fill-[#6b1e1e]" : "text-[#b8862f]"}`} />
+                  {saved ? "Saved" : "Bookmark"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenScan({ page: data.pdf_page_start, label });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#b8862f]/55 bg-[#faf0da] px-3 py-1.5 text-xs font-semibold text-[#6b1e1e] transition hover:border-[#b8862f] hover:bg-[#fff8ea]"
+                >
+                  <FileText className="h-3.5 w-3.5 text-[#b8862f]" />
+                  View scanned page
+                </button>
+              </>
             )}
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close verse reader"
+              aria-label="Close verse view"
               className="rounded-lg border border-[#b8862f]/50 bg-[#faf0da] p-1.5 text-[#6b1e1e] transition hover:border-[#b8862f]"
             >
               <X className="h-4 w-4" />
@@ -90,32 +151,43 @@ export default function VerseReaderModal({ verseRef, onClose, onOpenScan }) {
           </div>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 text-[15px] font-medium leading-relaxed text-[#2a1a0e]">
-          {loading ? (
-            <div className="flex h-40 items-center justify-center gap-2 text-sm text-[#2a1a0e]">
-              <Loader2 className="h-5 w-5 animate-spin text-[#b8862f]" />
-              Loading verse...
-            </div>
-          ) : error ? (
+        <div className="flex-1 space-y-6 overflow-y-auto px-6 py-6 text-[15.5px] font-medium leading-relaxed text-[#2a1a0e]">
+          {error ? (
             <div className="rounded-lg border border-[#b8862f]/45 bg-[#f7ebd2] p-4 text-sm text-[#6b1e1e]">
               {error}
             </div>
+          ) : loading || !data ? (
+            <div className="flex h-44 items-center justify-center gap-2 text-sm text-[#2a1a0e]">
+              <Loader2 className="h-5 w-5 animate-spin text-[#b8862f]" />
+              Loading verse...
+            </div>
           ) : (
             <>
+              {data.sanskrit_image && (
+                <div className="rounded-xl border border-[#b8862f]/35 bg-[#f4e6ca] px-4 py-4">
+                  <img
+                    src={data.sanskrit_image}
+                    alt={`Sanskrit Devanagari for ${label}`}
+                    className="shloka-ink mx-auto max-h-36 w-auto object-contain"
+                  />
+                </div>
+              )}
+
               <div>
                 <h4 className="font-heading mb-1.5 text-sm font-bold tracking-wider text-[#6b1e1e] uppercase">
                   Translation
                 </h4>
-                <p className="font-serif text-[18px] leading-relaxed text-[#2a1a0e]">
+                <p className="font-serif text-[20px] leading-relaxed text-[#2a1a0e]">
                   {data.translation}
                 </p>
               </div>
-              <div className="border-t border-[#b8862f]/30 pt-4">
-                <h4 className="font-heading mb-2 text-sm font-bold tracking-wider text-[#6b1e1e] uppercase">
+
+              <div className="border-t border-[#b8862f]/30 pt-5">
+                <h4 className="font-heading mb-2.5 text-sm font-bold tracking-wider text-[#6b1e1e] uppercase">
                   Purport
                 </h4>
                 {data.purport ? (
-                  <div className="space-y-3 text-[14.5px] font-medium leading-relaxed text-[#2a1a0e]">
+                  <div className="space-y-3.5 text-[15px] font-medium leading-[1.72] text-[#2a1a0e]">
                     {data.purport.split(/\n{2,}/).map((p, i) => (
                       <p key={i}>{p}</p>
                     ))}

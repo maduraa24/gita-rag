@@ -18,6 +18,7 @@ export default function Sidebar({
   shloka,
   onClearChat,
   onReadVerse,
+  onOpenShloka,
   desktopOpen,
   mobileOpen,
   onCloseMobile
@@ -69,11 +70,28 @@ export default function Sidebar({
           </p>
         </div>
 
-        {/* Shloka of the Day */}
-        <div className="rounded-xl border border-[#b8862f]/40 bg-[#faf0da]/80 p-4 shadow-[0_6px_20px_-14px_rgba(68,39,14,0.3)]">
-          <h2 className="font-heading flex items-center gap-1.5 text-sm font-bold tracking-wider text-[#6b1e1e] uppercase">
-            <Sparkles className="h-3.5 w-3.5 text-[#b8862f]" />
-            Shloka of the Day
+        {/* Shloka of the Day — clickable to open large centered view */}
+        <button
+          type="button"
+          disabled={!shloka}
+          onClick={() => {
+            if (shloka && onOpenShloka) {
+              onOpenShloka(shloka);
+              if (onCloseMobile) onCloseMobile();
+            }
+          }}
+          className="block w-full rounded-xl border border-[#b8862f]/40 bg-[#faf0da]/80 p-4 text-left shadow-[0_6px_20px_-14px_rgba(68,39,14,0.3)] transition hover:border-[#b8862f] hover:bg-[#fff8ea] disabled:cursor-default"
+        >
+          <h2 className="font-heading flex items-center justify-between gap-2 text-[13px] font-bold tracking-wider text-[#6b1e1e] uppercase">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#b8862f]" />
+              Shloka of the Day
+            </span>
+            {shloka && (
+              <span className="shrink-0 whitespace-nowrap font-sans text-[10px] font-semibold tracking-normal text-[#8b5e24] normal-case">
+                Open →
+              </span>
+            )}
           </h2>
           {shloka ? (
             <>
@@ -98,7 +116,7 @@ export default function Sidebar({
           ) : (
             <p className="mt-1.5 text-xs text-[#2a1a0e]/70">Loading today&apos;s verse...</p>
           )}
-        </div>
+        </button>
 
         {/* Read a verse (no Gemini call) */}
         <form

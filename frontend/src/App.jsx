@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Copy,
   FileText,
+  Info,
   Loader2,
   MessageSquare,
   PanelLeft,
@@ -14,9 +15,11 @@ import {
   ThumbsUp,
   X
 } from "lucide-react";
+import AboutModal from "./components/AboutModal.jsx";
 import BookmarksPanel, { formatPrintedPageLabel } from "./components/BookmarksPanel.jsx";
 import ChatsPanel from "./components/ChatsPanel.jsx";
 import FallingFlora from "./components/FallingFlora.jsx";
+import IntroOverlay from "./components/IntroOverlay.jsx";
 import ScannedPageModal from "./components/ScannedPageModal.jsx";
 import ShareCardModal from "./components/ShareCardModal.jsx";
 import Sidebar from "./components/Sidebar.jsx";
@@ -35,6 +38,7 @@ const SIDEBAR_OPEN_KEY = "gita_sidebar_open";
 const FONT_SCALE_KEY = "gita_font_scale";
 const BOOKMARKS_KEY = "gita_bookmarks";
 const CHATS_KEY = "gita_chats";
+const INTRO_SEEN_KEY = "gita_intro_seen_v2";
 
 function replaceBlessedLord(text) {
   if (!text) return text;
@@ -531,6 +535,26 @@ function SavedAnswerModal({ bookmark, fontSize, onClose, onOpenScan, onRemove })
 }
 
 export default function App() {
+  const [showIntro, setShowIntro] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("introAt")) return true;
+    if (params.get("intro") === "done") return false;
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return false;
+    }
+    return sessionStorage.getItem(INTRO_SEEN_KEY) !== "1";
+  });
+  const [introKey, setIntroKey] = useState(0);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const audioRef = useRef(null);
+  const introAudioStartedRef = useRef(false);
+  const showIntroRef = useRef(showIntro);
+  showIntroRef.current = showIntro;
+
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(() => {
     const saved = localStorage.getItem(SIDEBAR_OPEN_KEY);
     return saved === null ? true : saved === "1";
@@ -570,6 +594,79 @@ export default function App() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const bottomRef = useRef(null);
+
+  const stopIntroAudio = () => {
+    introAudioStartedRef.current = false;
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.currentTime = 0;
+      audio.volume = 1;
+    }
+  };
+
+  const startIntroAudio = async () => {
+    if (!showIntroRef.current) return false;
+    const audio = audioRef.current;
+    if (!audio) return false;
+    audio.volume = 1;
+    try {
+      await audio.play();
+      if (!showIntroRef.current) {
+        stopIntroAudio();
+        return false;
+      }
+      introAudioStartedRef.current = true;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  // Pause audio if the tab is hidden during the intro; resume only while intro is still active
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      if (!showIntroRef.current) {
+        stopIntroAudio();
+        return;
+      }
+      if (document.hidden) {
+        if (!audio.paused) {
+          audio.pause();
+        }
+      } else if (introAudioStartedRef.current && audio.paused) {
+        audio.play().catch(() => {});
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopIntroAudio();
+    };
+  }, []);
+
+  // Guarantee audio is stopped & reset whenever chat screen is active
+  useEffect(() => {
+    if (!showIntro) {
+      stopIntroAudio();
+    }
+  }, [showIntro]);
+
+  const handleIntroComplete = () => {
+    showIntroRef.current = false;
+    stopIntroAudio();
+    sessionStorage.setItem(INTRO_SEEN_KEY, "1");
+    setShowIntro(false);
+  };
+
+  const handleReplayIntro = () => {
+    stopIntroAudio();
+    showIntroRef.current = true;
+    setIntroKey((k) => k + 1);
+    setShowIntro(true);
+  };
 
   useEffect(() => {
     try {
@@ -752,6 +849,19 @@ export default function App() {
 
   return (
     <>
+      {showIntro && (
+        <>
+          <audio ref={audioRef} loop preload="auto">
+            <source src="/assets/intro.mpeg" type="audio/mpeg" />
+          </audio>
+          <IntroOverlay
+            key={introKey}
+            onComplete={handleIntroComplete}
+            onStartAudio={startIntroAudio}
+          />
+        </>
+      )}
+
       <div className="relative flex h-screen w-full overflow-hidden bg-[#f1e3c6] text-[#2a1a0e]">
         <Sidebar
           shloka={shloka}
@@ -880,6 +990,17 @@ export default function App() {
                   A+
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setAboutOpen(true)}
+                aria-label="About Gita Sarathi"
+                title="About"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#b8862f]/45 bg-[#faf0da]/55 px-2.5 text-xs font-semibold text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#faf0da]/80"
+              >
+                <Info className="h-3.5 w-3.5 text-[#b8862f]" />
+                <span className="hidden sm:inline">About</span>
+              </button>
             </div>
           </header>
 
@@ -1118,6 +1239,12 @@ export default function App() {
         onClose={() => setSavedAnswerModal(null)}
         onOpenScan={setOpenScan}
         onRemove={removeBookmark}
+      />
+
+      <AboutModal
+        open={aboutOpen}
+        onClose={() => setAboutOpen(false)}
+        onReplayIntro={handleReplayIntro}
       />
     </>
   );

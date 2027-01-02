@@ -503,10 +503,10 @@ def _render_sources(msg_idx: int, sources: list[dict], page_map: dict) -> None:
 
 def _render_sidebar() -> None:
     with st.sidebar:
-        st.markdown('<h2 class="sidebar-title">Bhagavad-gita As It Is</h2>', unsafe_allow_html=True)
+        st.markdown('<h2 class="sidebar-title">Bhagavad-Gita As It Is</h2>', unsafe_allow_html=True)
         st.markdown(
             '<p class="sidebar-desc">'
-            "Answers are based on Bhagavad-gita As It Is by His Divine Grace A.C. Bhaktivedanta "
+            "Answers are based on Bhagavad-Gita As It Is by His Divine Grace A.C. Bhaktivedanta "
             "Swami Prabhupada. Each answer cites the verses used and links to their pages in the "
             "scanned 1972 edition."
             "</p>",
@@ -615,7 +615,7 @@ def main() -> None:
             st.markdown(prompt)
 
         with st.chat_message("assistant"):
-            with st.spinner("Searching Bhagavad-gita As It Is and preparing your answer..."):
+            with st.spinner("Searching Bhagavad-Gita As It Is and preparing your answer..."):
                 out = rag.answer_question(prompt, history=history_for_rag)
 
             if out.get("is_busy"):

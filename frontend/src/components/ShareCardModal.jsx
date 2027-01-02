@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, Loader2, Share2, X } from "lucide-react";
 import { downloadCard, generateShareCards } from "../utils/shareCard.js";
+import useAnimatedPresence from "../utils/useAnimatedPresence.js";
 
 function detectMobile() {
   if (typeof navigator === "undefined") return false;
@@ -28,6 +29,7 @@ function canShareFilesCheck(card) {
 }
 
 export default function ShareCardModal({ verse, onClose }) {
+  const { shouldRender, isClosing, displayValue } = useAnimatedPresence(verse, 220);
   const [cards, setCards] = useState([]);
   const [activeIdx, setActiveIdx] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -42,7 +44,7 @@ export default function ShareCardModal({ verse, onClose }) {
   }, []);
 
   useEffect(() => {
-    if (!verse) return;
+    if (!displayValue) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -51,7 +53,7 @@ export default function ShareCardModal({ verse, onClose }) {
     setStatusMsg("");
 
     const prepare = async () => {
-      let enriched = { ...verse };
+      let enriched = { ...displayValue };
       // Ensure we have the scanned-page crop path if missing (e.g. from older saved items)
       if (!enriched.sanskrit_image && enriched.chapter && (enriched.verse_start ?? enriched.verse)) {
         try {
@@ -91,7 +93,7 @@ export default function ShareCardModal({ verse, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [verse]);
+  }, [displayValue]);
 
   useEffect(() => {
     if (!verse) return;
@@ -104,10 +106,10 @@ export default function ShareCardModal({ verse, onClose }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [verse, cards.length, onClose]);
 
-  if (!verse) return null;
+  if (!shouldRender || !displayValue) return null;
 
   const activeCard = cards[activeIdx] || null;
-  const label = verse.label || `BG ${verse.chapter}.${verse.verse_start ?? verse.verse}`;
+  const label = displayValue.label || `BG ${displayValue.chapter}.${displayValue.verse_start ?? displayValue.verse}`;
 
   const handleDownloadCurrent = () => {
     if (!activeCard) return;
@@ -152,11 +154,15 @@ export default function ShareCardModal({ verse, onClose }) {
 
   return (
     <div
-      className="modal-backdrop-enter fixed inset-0 z-[70] flex items-center justify-center bg-[#2b1d12]/60 p-3 backdrop-blur-sm sm:p-6"
+      className={`${
+        isClosing ? "modal-backdrop-exit" : "modal-backdrop-enter"
+      } fixed inset-0 z-[70] flex items-center justify-center bg-[#2b1d12]/60 p-3 backdrop-blur-sm sm:p-6`}
       onClick={onClose}
     >
       <div
-        className="modal-card-enter flex max-h-[94vh] w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border border-[#b8862f]/60 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
+        className={`${
+          isClosing ? "modal-card-exit" : "modal-card-enter"
+        } flex max-h-[94vh] w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border border-[#b8862f]/60 bg-[#faf0da] text-[#2a1a0e] shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

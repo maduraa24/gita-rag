@@ -3,7 +3,6 @@ import {
   Bookmark,
   Check,
   ChevronDown,
-  ChevronUp,
   Copy,
   FileText,
   Loader2,
@@ -18,12 +17,12 @@ import {
 import BookmarksPanel, { formatPrintedPageLabel } from "./components/BookmarksPanel.jsx";
 import ChatsPanel from "./components/ChatsPanel.jsx";
 import FallingFlora from "./components/FallingFlora.jsx";
-import IntroOverlay from "./components/IntroOverlay.jsx";
 import ScannedPageModal from "./components/ScannedPageModal.jsx";
 import ShareCardModal from "./components/ShareCardModal.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import VerseReaderModal from "./components/VerseReaderModal.jsx";
 import { APP_TAGLINE } from "./utils/shareCard.js";
+import useAnimatedPresence from "./utils/useAnimatedPresence.js";
 
 const EXAMPLE_QUESTIONS = [
   "Do I have a right to the fruits of my work?",
@@ -32,7 +31,6 @@ const EXAMPLE_QUESTIONS = [
   "What can I offer to Krishna with love and devotion?"
 ];
 
-const INTRO_SESSION_KEY = "gita_intro_done";
 const SIDEBAR_OPEN_KEY = "gita_sidebar_open";
 const FONT_SCALE_KEY = "gita_font_scale";
 const BOOKMARKS_KEY = "gita_bookmarks";
@@ -318,18 +316,19 @@ function SourcesAccordion({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[#6b1e1e] transition hover:text-[#8d2d2d]"
+        className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[#6b1e1e] hover:text-[#8d2d2d]"
       >
-        {open ? (
-          <ChevronUp className="h-4 w-4 text-[#b8862f]" />
-        ) : (
-          <ChevronDown className="h-4 w-4 text-[#b8862f]" />
-        )}
+        <ChevronDown
+          className={`h-4 w-4 text-[#b8862f] transition-transform duration-200 ${
+            open ? "rotate-180" : "rotate-0"
+          }`}
+        />
         Sources ({sources.length} retrieved {sources.length === 1 ? "passage" : "passages"})
       </button>
 
-      {open && (
-        <div className="accordion-enter mt-3 space-y-2.5">
+      <div className="accordion-grid" data-open={open ? "true" : "false"} aria-hidden={!open}>
+        <div className="accordion-inner">
+          <div className="mt-3 space-y-2.5">
           {sources.map((src, idx) => {
             const pdfPageStart = src.pdf_page_start;
             const printedStart = src.printed_page_start;
@@ -433,13 +432,16 @@ function SourcesAccordion({
               </div>
             );
           })}
+          </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }
 
 function SavedAnswerModal({ bookmark, fontSize, onClose, onOpenScan, onRemove }) {
+  const { shouldRender, isClosing, displayValue } = useAnimatedPresence(bookmark, 220);
+
   useEffect(() => {
     if (!bookmark) return;
     const onKey = (e) => {
@@ -449,15 +451,19 @@ function SavedAnswerModal({ bookmark, fontSize, onClose, onOpenScan, onRemove })
     return () => window.removeEventListener("keydown", onKey);
   }, [bookmark, onClose]);
 
-  if (!bookmark) return null;
+  if (!shouldRender || !displayValue) return null;
 
   return (
     <div
-      className="modal-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6"
+      className={`${
+        isClosing ? "modal-backdrop-exit" : "modal-backdrop-enter"
+      } fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6`}
       onClick={onClose}
     >
       <div
-        className="modal-card-enter flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/60 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
+        className={`${
+          isClosing ? "modal-card-exit" : "modal-card-enter"
+        } flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/60 bg-[#faf0da] text-[#2a1a0e] shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2 border-b border-[#b8862f]/35 bg-[#f1e3c6] px-5 py-3.5">
@@ -466,14 +472,14 @@ function SavedAnswerModal({ bookmark, fontSize, onClose, onOpenScan, onRemove })
               Bookmarked Answer
             </div>
             <h3 className="font-heading truncate text-xl font-bold text-[#6b1e1e]">
-              {bookmark.question || "Saved answer"}
+              {displayValue.question || "Saved answer"}
             </h3>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => {
-                onRemove(bookmark.id);
+                onRemove(displayValue.id);
                 onClose();
               }}
               className="inline-flex items-center gap-1 rounded-full border border-[#6b1e1e]/40 bg-[#faf0da] px-3 py-1 text-xs font-semibold text-[#6b1e1e] transition hover:bg-[#6b1e1e]/10"
@@ -492,14 +498,14 @@ function SavedAnswerModal({ bookmark, fontSize, onClose, onOpenScan, onRemove })
         </div>
 
         <div className="flex-1 overflow-y-auto px-6 py-5">
-          <FormattedText text={bookmark.answer} fontSize={fontSize} />
-          {bookmark.sources && bookmark.sources.length > 0 && (
+          <FormattedText text={displayValue.answer} fontSize={fontSize} />
+          {displayValue.sources && displayValue.sources.length > 0 && (
             <div className="mt-5 border-t border-[#b8862f]/30 pt-4">
               <div className="font-heading mb-2 text-xs font-bold uppercase tracking-wider text-[#6b1e1e]">
                 Referenced Verses
               </div>
               <div className="flex flex-wrap gap-2">
-                {bookmark.sources.map((s, idx) => {
+                {displayValue.sources.map((s, idx) => {
                   const pStr = formatPrintedPageLabel(s.printed_page_start, s.printed_page_end);
                   return (
                     <button
@@ -525,11 +531,6 @@ function SavedAnswerModal({ bookmark, fontSize, onClose, onOpenScan, onRemove })
 }
 
 export default function App() {
-  const [introDone, setIntroDone] = useState(
-    () =>
-      sessionStorage.getItem(INTRO_SESSION_KEY) === "1" ||
-      new URLSearchParams(window.location.search).get("intro") === "done"
-  );
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(() => {
     const saved = localStorage.getItem(SIDEBAR_OPEN_KEY);
     return saved === null ? true : saved === "1";
@@ -676,11 +677,6 @@ export default function App() {
     });
   };
 
-  const handleCompleteIntro = () => {
-    sessionStorage.setItem(INTRO_SESSION_KEY, "1");
-    setIntroDone(true);
-  };
-
   const handleNewChat = () => {
     // Save current chat first (never delete it) before starting a fresh chat
     if (messages.length > 0) {
@@ -756,8 +752,6 @@ export default function App() {
 
   return (
     <>
-      {!introDone && <IntroOverlay onComplete={handleCompleteIntro} />}
-
       <div className="relative flex h-screen w-full overflow-hidden bg-[#f1e3c6] text-[#2a1a0e]">
         <Sidebar
           shloka={shloka}
@@ -786,7 +780,7 @@ export default function App() {
             <div className="sarathi-vignette absolute inset-0" />
           </div>
 
-          {introDone && <FallingFlora active={true} zIndexClass="z-[5]" />}
+          <FallingFlora active={true} zIndexClass="z-[5]" />
 
           {/* Slim see-through header */}
           <header className="sarathi-header relative z-20 flex min-h-12 shrink-0 items-center justify-between gap-2 px-3 py-1.5 sm:px-5">

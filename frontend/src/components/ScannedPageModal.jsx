@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
+import useAnimatedPresence from "../utils/useAnimatedPresence.js";
 
 const PAGE_INFO_CACHE = new Map();
 const PRELOADED_URLS = new Set();
@@ -28,13 +29,14 @@ function fetchPageInfo(page) {
 }
 
 export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
+  const { shouldRender, isClosing, displayValue } = useAnimatedPresence(pageState, 220);
   const [info, setInfo] = useState(null);
   const [imgLoadedPage, setImgLoadedPage] = useState(null);
   const [displayedPage, setDisplayedPage] = useState(null);
   const [error, setError] = useState(null);
   const preloadRefs = useRef(new Set());
 
-  const targetPage = pageState?.page ?? null;
+  const targetPage = displayValue?.page ?? null;
 
   useEffect(() => {
     if (!targetPage) return;
@@ -84,17 +86,17 @@ export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
   }, [targetPage]);
 
   useEffect(() => {
-    if (!targetPage) return;
+    if (!pageState) return;
     const onKey = (e) => {
       if (e.key === "Escape") onClose();
-      if (e.key === "ArrowLeft" && info?.has_prev) onNavigate(targetPage - 1);
-      if (e.key === "ArrowRight" && info?.has_next) onNavigate(targetPage + 1);
+      if (e.key === "ArrowLeft" && info?.has_prev) onNavigate(pageState.page - 1);
+      if (e.key === "ArrowRight" && info?.has_next) onNavigate(pageState.page + 1);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [targetPage, info, onClose, onNavigate]);
+  }, [pageState, info, onClose, onNavigate]);
 
-  if (!pageState) return null;
+  if (!shouldRender || !displayValue) return null;
 
   const printed = info?.printed_page;
   const currentReady = imgLoadedPage === targetPage;
@@ -102,18 +104,22 @@ export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
 
   return (
     <div
-      className="modal-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6"
+      className={`${
+        isClosing ? "modal-backdrop-exit" : "modal-backdrop-enter"
+      } fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6`}
       onClick={onClose}
     >
       <div
-        className="modal-card-enter flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/55 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
+        className={`${
+          isClosing ? "modal-card-exit" : "modal-card-enter"
+        } flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/55 bg-[#faf0da] text-[#2a1a0e] shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header — printed page number only (never PDF page or file path) */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#b8862f]/35 bg-[#f1e3c6] px-4 py-3">
           <div>
             <h3 className="font-heading text-lg font-bold text-[#6b1e1e]">
-              {pageState.label} — Scanned 1972 Edition
+              {displayValue.label} — Scanned 1972 Edition
             </h3>
             {printed && (
               <p className="text-xs font-medium text-[#2a1a0e]/80 transition-opacity duration-200">
@@ -179,7 +185,7 @@ export default function ScannedPageModal({ pageState, onClose, onNavigate }) {
               <img
                 key={targetPage}
                 src={`/api/page/${targetPage}`}
-                alt={printed ? `${pageState.label} page ${printed}` : `${pageState.label} scanned page`}
+                alt={printed ? `${displayValue.label} page ${printed}` : `${displayValue.label} scanned page`}
                 onLoad={() => {
                   setImgLoadedPage(targetPage);
                   setDisplayedPage(targetPage);

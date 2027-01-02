@@ -166,8 +166,20 @@ export default function Sidebar({
           </button>
         </form>
 
-        {/* New chat (saves current chat first) placed ABOVE the credits */}
+        {/* New chat (saves current chat first) placed ABOVE the tip & credits */}
         <div className="space-y-3 border-t border-[#b8862f]/30 pt-4 text-[12px] font-medium text-[#2a1a0e]/85">
+          <button
+            type="button"
+            onClick={() => {
+              onNewChat();
+              if (onCloseMobile) onCloseMobile();
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#b8862f]/65 bg-[#faf0da] px-4 py-2 text-sm font-semibold text-[#6b1e1e] shadow-sm hover:border-[#6b1e1e]/55 hover:bg-[#fff8ea]"
+          >
+            <SquarePen className="h-4 w-4 text-[#b8862f]" />
+            New chat
+          </button>
+
           <p className="leading-relaxed">
             <span className="font-semibold text-[#6b1e1e]">Tip:</span> Ask natural questions or
             look up a verse directly (e.g.,{" "}
@@ -184,18 +196,6 @@ export default function Sidebar({
             </code>
             ).
           </p>
-
-          <button
-            type="button"
-            onClick={() => {
-              onNewChat();
-              if (onCloseMobile) onCloseMobile();
-            }}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#b8862f]/65 bg-[#faf0da] px-4 py-2 text-sm font-semibold text-[#6b1e1e] shadow-sm hover:border-[#6b1e1e]/55 hover:bg-[#fff8ea]"
-          >
-            <SquarePen className="h-4 w-4 text-[#b8862f]" />
-            New chat
-          </button>
 
           <p className="border-t border-[#b8862f]/25 pt-3 leading-relaxed">
             Made with devotion by Maduraa and Jashwanth

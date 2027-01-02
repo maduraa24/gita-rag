@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Bookmark, FileText, Loader2, Share2, X } from "lucide-react";
 import { formatPrintedPageLabel } from "./BookmarksPanel.jsx";
+import useAnimatedPresence from "../utils/useAnimatedPresence.js";
 
 export default function VerseReaderModal({
   verseRef,
@@ -10,15 +11,16 @@ export default function VerseReaderModal({
   isBookmarked,
   onToggleBookmark
 }) {
+  const { shouldRender, isClosing, displayValue } = useAnimatedPresence(verseRef, 220);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    if (!verseRef) return;
+    if (!displayValue) return;
     // If full verse data was passed directly (e.g. Shloka of the Day), render immediately!
-    if (verseRef.translation !== undefined && verseRef.purport !== undefined) {
-      setData(verseRef);
+    if (displayValue.translation !== undefined && displayValue.purport !== undefined) {
+      setData(displayValue);
       setLoading(false);
       setError(null);
       return;
@@ -27,9 +29,9 @@ export default function VerseReaderModal({
     setLoading(true);
     setError(null);
     setData(null);
-    fetch(`/api/verse/${verseRef.chapter}/${verseRef.verse}`)
+    fetch(`/api/verse/${displayValue.chapter}/${displayValue.verse}`)
       .then((res) => {
-        if (!res.ok) throw new Error(`Verse ${verseRef.chapter}.${verseRef.verse} not found.`);
+        if (!res.ok) throw new Error(`Verse ${displayValue.chapter}.${displayValue.verse} not found.`);
         return res.json();
       })
       .then((json) => {
@@ -47,7 +49,7 @@ export default function VerseReaderModal({
     return () => {
       cancelled = true;
     };
-  }, [verseRef]);
+  }, [displayValue]);
 
   useEffect(() => {
     if (!verseRef) return;
@@ -58,11 +60,11 @@ export default function VerseReaderModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [verseRef, onClose]);
 
-  if (!verseRef) return null;
+  if (!shouldRender || !displayValue) return null;
 
-  const ch = data?.chapter ?? verseRef.chapter;
-  const vs = data?.verse_start ?? verseRef.verse;
-  const ve = data?.verse_end ?? verseRef.verse;
+  const ch = data?.chapter ?? displayValue.chapter;
+  const vs = data?.verse_start ?? displayValue.verse;
+  const ve = data?.verse_end ?? displayValue.verse;
   const verseHeading =
     vs === ve ? `Chapter ${ch}, Verse ${vs}` : `Chapter ${ch}, Verses ${vs}–${ve}`;
   const label = data?.label || (vs === ve ? `BG ${ch}.${vs}` : `BG ${ch}.${vs}–${ve}`);
@@ -90,16 +92,20 @@ export default function VerseReaderModal({
 
   return (
     <div
-      className="modal-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6"
+      className={`${
+        isClosing ? "modal-backdrop-exit" : "modal-backdrop-enter"
+      } fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6`}
       onClick={onClose}
     >
       <div
-        className="modal-card-enter flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/60 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
+        className={`${
+          isClosing ? "modal-card-exit" : "modal-card-enter"
+        } flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/60 bg-[#faf0da] text-[#2a1a0e] shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#b8862f]/35 bg-[#f1e3c6] px-5 py-4">
           <div>
-            {verseRef.isShlokaOfDay && (
+            {displayValue.isShlokaOfDay && (
               <div className="text-[10.5px] font-semibold uppercase tracking-widest text-[#8b5e24]">
                 Shloka of the Day
               </div>

@@ -30,41 +30,36 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
 }
 
 function wrapText(ctx, text, maxWidth) {
-  const paragraphs = (text || "").replace(/\s*\n\s*/g, "\n").split(/\n+/);
+  // Collapse OCR mid-sentence newlines into single spaces so translations never have odd gaps
+  const words = (text || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
   const allLines = [];
+  let line = "";
 
-  for (let p = 0; p < paragraphs.length; p++) {
-    const words = paragraphs[p].trim().split(/\s+/).filter(Boolean);
-    if (words.length === 0) continue;
-    let line = "";
-    for (const word of words) {
-      const test = line ? `${line} ${word}` : word;
-      if (ctx.measureText(test).width <= maxWidth) {
-        line = test;
-      } else {
-        if (line) allLines.push(line);
-        // Handle extremely long single token cleanly
-        if (ctx.measureText(word).width > maxWidth) {
-          let chunk = "";
-          for (const ch of word) {
-            const tryChunk = chunk + ch;
-            if (ctx.measureText(tryChunk).width <= maxWidth) {
-              chunk = tryChunk;
-            } else {
-              if (chunk) allLines.push(chunk);
-              chunk = ch;
-            }
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width <= maxWidth) {
+      line = test;
+    } else {
+      if (line) allLines.push(line);
+      // Handle extremely long single token cleanly
+      if (ctx.measureText(word).width > maxWidth) {
+        let chunk = "";
+        for (const ch of word) {
+          const tryChunk = chunk + ch;
+          if (ctx.measureText(tryChunk).width <= maxWidth) {
+            chunk = tryChunk;
+          } else {
+            if (chunk) allLines.push(chunk);
+            chunk = ch;
           }
-          line = chunk;
-        } else {
-          line = word;
         }
+        line = chunk;
+      } else {
+        line = word;
       }
     }
-    if (line) allLines.push(line);
-    if (p < paragraphs.length - 1) allLines.push("");
   }
-
+  if (line) allLines.push(line);
   return allLines;
 }
 
@@ -260,12 +255,12 @@ export async function generateShareCards(verse) {
 
   const translationText = (verse.translation || "").trim();
   const chapterHeading = formatChapterVerseHeading(verse);
+  // Chapter & verse heading (no BG label or page numbers on share cards)
   const bgLabel =
     verse.label ||
     ((verse.verse_start ?? verse.verse) === (verse.verse_end ?? verse.verse_start ?? verse.verse)
       ? `BG ${verse.chapter}.${verse.verse_start ?? verse.verse}`
       : `BG ${verse.chapter}.${verse.verse_start ?? verse.verse}–${verse.verse_end}`);
-  const pageBadge = formatPageBadge(verse.printed_page_start, verse.printed_page_end);
 
   // Content panel bounds — leaves lower ~18% open enough for the chariot painting to glow warmly
   const panelX = 88;
@@ -294,10 +289,11 @@ export async function generateShareCards(verse) {
   }
 
   // Fit translation by resizing down smoothly first; if still too tall, split into extra cards
-  const firstHeaderBlockH = 170 + (shlokaBoxH ? shlokaBoxH + 54 : 18); // verse label + divider + shloka + Translation label
-  const nextHeaderBlockH = 160;
+  const firstHeaderBlockH = (totalCardsEstimate) =>
+    140 + (shlokaBoxH ? shlokaBoxH + 54 : 18) + (totalCardsEstimate > 1 ? 30 : 0);
+  const nextHeaderBlockH = 152;
   const bottomPad = 68;
-  const availableFirstH = panelMaxBottomY - panelTopY - firstHeaderBlockH - bottomPad;
+  const availableFirstH = panelMaxBottomY - panelTopY - firstHeaderBlockH(1) - bottomPad;
   const availableNextH = panelMaxBottomY - panelTopY - nextHeaderBlockH - bottomPad;
 
   const measureCtx = document.createElement("canvas").getContext("2d");
@@ -360,7 +356,7 @@ export async function generateShareCards(verse) {
     // Calculate snug, balanced frosted parchment card height
     const lines = pagesLines[pageIdx];
     const textBlockH = lines.length * lineHeight;
-    const headerBlockH = pageIdx === 0 ? firstHeaderBlockH : nextHeaderBlockH;
+    const headerBlockH = pageIdx === 0 ? firstHeaderBlockH(totalCards) : nextHeaderBlockH;
     const desiredPanelH = headerBlockH + textBlockH + bottomPad + (totalCards > 1 ? 42 : 0);
     const panelH = Math.min(panelMaxBottomY - panelTopY, Math.max(540, desiredPanelH));
 
@@ -383,27 +379,26 @@ export async function generateShareCards(verse) {
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    let cursorY = cardY + 62;
+    let cursorY = cardY + 66;
 
-    // Chapter & verse title
+    // Chapter & verse title only (no "BG X.Y" and no page numbers)
     ctx.textAlign = "center";
     ctx.fillStyle = "#6b1e1e";
-    ctx.font = `700 48px ${headingFont}`;
+    ctx.font = `700 50px ${headingFont}`;
     ctx.fillText(
       pageIdx === 0 ? chapterHeading : `${chapterHeading} (continued)`,
       CARD_W / 2,
       cursorY
     );
-    cursorY += 38;
-
-    // Short meta line: BG X.Y · Page N
-    const metaParts = [bgLabel];
-    if (pageBadge) metaParts.push(pageBadge);
-    if (totalCards > 1) metaParts.push(`Card ${pageIdx + 1} of ${totalCards}`);
-    ctx.fillStyle = "#8b5e24";
-    ctx.font = `600 22px ${bodyFont}`;
-    ctx.fillText(metaParts.join("  ·  "), CARD_W / 2, cursorY);
-    cursorY += 36;
+    if (totalCards > 1) {
+      cursorY += 36;
+      ctx.fillStyle = "#8b5e24";
+      ctx.font = `600 22px ${bodyFont}`;
+      ctx.fillText(`Card ${pageIdx + 1} of ${totalCards}`, CARD_W / 2, cursorY);
+      cursorY += 34;
+    } else {
+      cursorY += 40;
+    }
 
     // Sanskrit scanned-page crop (first card only)
     if (pageIdx === 0 && tintedShloka) {

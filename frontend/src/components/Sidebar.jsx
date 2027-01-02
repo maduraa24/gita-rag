@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { BookOpen, ExternalLink, RotateCcw, Sparkles, X } from "lucide-react";
+import { BookOpen, ExternalLink, Sparkles, SquarePen, X } from "lucide-react";
+import { APP_TAGLINE } from "../utils/shareCard.js";
 
 const VERSE_COUNTS = {
   1: 46, 2: 72, 3: 43, 4: 42, 5: 29, 6: 47, 7: 30, 8: 28, 9: 34,
@@ -16,7 +17,7 @@ function replaceBlessedLord(text) {
 
 export default function Sidebar({
   shloka,
-  onClearChat,
+  onNewChat,
   onReadVerse,
   onOpenShloka,
   desktopOpen,
@@ -60,8 +61,8 @@ export default function Sidebar({
               </button>
             )}
           </div>
-          <p className="mt-1 font-heading text-xs font-medium italic tracking-wide text-[#8b5e24]">
-            Bhagavad-gita As It Is
+          <p className="mt-1 font-heading text-[13px] font-semibold italic leading-snug tracking-wide text-[#8b5e24]">
+            {APP_TAGLINE}
           </p>
           <div className="mt-2.5 h-px w-16 bg-[#b8862f]/75" />
           <p className="mt-3 text-[13px] font-medium leading-relaxed text-[#2a1a0e]/90">
@@ -165,8 +166,8 @@ export default function Sidebar({
           </button>
         </form>
 
-        {/* Tip + Credits */}
-        <div className="space-y-2 border-t border-[#b8862f]/30 pt-4 text-[12px] font-medium text-[#2a1a0e]/85">
+        {/* New chat (saves current chat first) placed ABOVE the credits */}
+        <div className="space-y-3 border-t border-[#b8862f]/30 pt-4 text-[12px] font-medium text-[#2a1a0e]/85">
           <p className="leading-relaxed">
             <span className="font-semibold text-[#6b1e1e]">Tip:</span> Ask natural questions or
             look up a verse directly (e.g.,{" "}
@@ -183,7 +184,20 @@ export default function Sidebar({
             </code>
             ).
           </p>
-          <p className="pt-1 leading-relaxed">
+
+          <button
+            type="button"
+            onClick={() => {
+              onNewChat();
+              if (onCloseMobile) onCloseMobile();
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#b8862f]/65 bg-[#faf0da] px-4 py-2 text-sm font-semibold text-[#6b1e1e] shadow-sm hover:border-[#6b1e1e]/55 hover:bg-[#fff8ea]"
+          >
+            <SquarePen className="h-4 w-4 text-[#b8862f]" />
+            New chat
+          </button>
+
+          <p className="border-t border-[#b8862f]/25 pt-3 leading-relaxed">
             Made with devotion by Maduraa and Jashwanth
             <br />
             <a
@@ -198,21 +212,6 @@ export default function Sidebar({
           </p>
         </div>
       </div>
-
-      {/* Clear chat anchored at bottom */}
-      <div className="mt-6 border-t border-[#b8862f]/30 pt-4">
-        <button
-          type="button"
-          onClick={() => {
-            onClearChat();
-            if (onCloseMobile) onCloseMobile();
-          }}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#b8862f]/65 bg-[#faf0da] px-4 py-2 text-sm font-semibold text-[#6b1e1e] shadow-sm transition hover:border-[#6b1e1e]/55 hover:bg-[#fff8ea]"
-        >
-          <RotateCcw className="h-4 w-4 text-[#b8862f]" />
-          Clear chat
-        </button>
-      </div>
     </div>
   );
 
@@ -220,7 +219,7 @@ export default function Sidebar({
     <>
       {/* Desktop collapsible sidebar with smooth width transition */}
       <aside
-        className={`relative z-20 hidden shrink-0 overflow-hidden bg-[#f1e3c6] transition-[width] duration-300 ease-out lg:block ${
+        className={`relative z-20 hidden shrink-0 overflow-hidden bg-[#f1e3c6] transition-[width] duration-[260ms] ease-out lg:block ${
           desktopOpen ? "sidebar-gold-divider w-[304px]" : "w-0"
         }`}
       >
@@ -241,11 +240,11 @@ export default function Sidebar({
         aria-hidden={!mobileOpen}
       >
         <div
-          className="fixed inset-0 bg-[#2b1d12]/45 backdrop-blur-[2px]"
+          className="fixed inset-0 bg-[#2b1d12]/45 backdrop-blur-[2px] transition-opacity duration-200"
           onClick={onCloseMobile}
         />
         <aside
-          className={`sidebar-gold-divider relative z-50 h-full max-w-[86vw] bg-[#f1e3c6] shadow-2xl transition-transform duration-300 ease-out ${
+          className={`sidebar-gold-divider relative z-50 h-full max-w-[86vw] bg-[#f1e3c6] shadow-2xl transition-transform duration-[260ms] ease-out ${
             mobileOpen ? "translate-x-0" : "-translate-x-full"
           }`}
         >

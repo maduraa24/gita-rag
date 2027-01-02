@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { Bookmark, FileText, Loader2, X } from "lucide-react";
+import { Bookmark, FileText, Loader2, Share2, X } from "lucide-react";
 import { formatPrintedPageLabel } from "./BookmarksPanel.jsx";
 
 export default function VerseReaderModal({
   verseRef,
   onClose,
   onOpenScan,
+  onShareVerse,
   isBookmarked,
   onToggleBookmark
 }) {
@@ -89,11 +90,11 @@ export default function VerseReaderModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6"
+      className="modal-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/60 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
+        className="modal-card-enter flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/60 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#b8862f]/35 bg-[#f1e3c6] px-5 py-4">
@@ -127,6 +128,27 @@ export default function VerseReaderModal({
                   <Bookmark className={`h-3.5 w-3.5 ${saved ? "fill-[#6b1e1e]" : "text-[#b8862f]"}`} />
                   {saved ? "Saved" : "Bookmark"}
                 </button>
+                {onShareVerse && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onShareVerse({
+                        chapter: ch,
+                        verse_start: vs,
+                        verse_end: ve,
+                        label,
+                        translation: data.translation,
+                        sanskrit_image: data.sanskrit_image || null,
+                        printed_page_start: data.printed_page_start,
+                        printed_page_end: data.printed_page_end
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#b8862f]/55 bg-[#faf0da] px-3 py-1.5 text-xs font-semibold text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#fff8ea]"
+                  >
+                    <Share2 className="h-3.5 w-3.5 text-[#b8862f]" />
+                    Share
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

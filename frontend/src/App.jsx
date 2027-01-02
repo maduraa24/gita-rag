@@ -7,19 +7,23 @@ import {
   Copy,
   FileText,
   Loader2,
+  MessageSquare,
   PanelLeft,
   Send,
-  SquarePen,
+  Share2,
   ThumbsDown,
   ThumbsUp,
   X
 } from "lucide-react";
 import BookmarksPanel, { formatPrintedPageLabel } from "./components/BookmarksPanel.jsx";
+import ChatsPanel from "./components/ChatsPanel.jsx";
 import FallingFlora from "./components/FallingFlora.jsx";
 import IntroOverlay from "./components/IntroOverlay.jsx";
 import ScannedPageModal from "./components/ScannedPageModal.jsx";
+import ShareCardModal from "./components/ShareCardModal.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import VerseReaderModal from "./components/VerseReaderModal.jsx";
+import { APP_TAGLINE } from "./utils/shareCard.js";
 
 const EXAMPLE_QUESTIONS = [
   "Do I have a right to the fruits of my work?",
@@ -32,6 +36,7 @@ const INTRO_SESSION_KEY = "gita_intro_done";
 const SIDEBAR_OPEN_KEY = "gita_sidebar_open";
 const FONT_SCALE_KEY = "gita_font_scale";
 const BOOKMARKS_KEY = "gita_bookmarks";
+const CHATS_KEY = "gita_chats";
 
 function replaceBlessedLord(text) {
   if (!text) return text;
@@ -298,7 +303,13 @@ function MessageActions({ msg, userQuestion, isBookmarked, onToggleBookmark }) {
   );
 }
 
-function SourcesAccordion({ sources, onOpenScan, isBookmarked, onToggleBookmark }) {
+function SourcesAccordion({
+  sources,
+  onOpenScan,
+  onShareVerse,
+  isBookmarked,
+  onToggleBookmark
+}) {
   const [open, setOpen] = useState(false);
   if (!sources || sources.length === 0) return null;
 
@@ -318,7 +329,7 @@ function SourcesAccordion({ sources, onOpenScan, isBookmarked, onToggleBookmark 
       </button>
 
       {open && (
-        <div className="mt-3 space-y-2.5">
+        <div className="accordion-enter mt-3 space-y-2.5">
           {sources.map((src, idx) => {
             const pdfPageStart = src.pdf_page_start;
             const printedStart = src.printed_page_start;
@@ -388,14 +399,37 @@ function SourcesAccordion({ sources, onOpenScan, isBookmarked, onToggleBookmark 
                     No purport in the book for this verse.
                   </p>
                 )}
-                <button
-                  type="button"
-                  onClick={() => onOpenScan({ page: pdfPageStart, label: src.label })}
-                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-[#b8862f]/55 bg-[#faf0da]/70 px-3 py-1 text-xs font-semibold text-[#6b1e1e] transition hover:border-[#b8862f] hover:bg-[#fff8ea]"
-                >
-                  <FileText className="h-3.5 w-3.5 text-[#b8862f]" />
-                  {scanBtnLabel}
-                </button>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenScan({ page: pdfPageStart, label: src.label })}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#b8862f]/55 bg-[#faf0da]/70 px-3 py-1 text-xs font-semibold text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#fff8ea]"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-[#b8862f]" />
+                    {scanBtnLabel}
+                  </button>
+                  {onShareVerse && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onShareVerse({
+                          chapter: src.chapter,
+                          verse_start: src.verse_start,
+                          verse_end: src.verse_end,
+                          label: src.label,
+                          translation: replaceBlessedLord(src.translation),
+                          sanskrit_image: src.sanskrit_image || null,
+                          printed_page_start: printedStart,
+                          printed_page_end: printedEnd
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#b8862f]/55 bg-[#faf0da]/70 px-3 py-1 text-xs font-semibold text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#fff8ea]"
+                    >
+                      <Share2 className="h-3.5 w-3.5 text-[#b8862f]" />
+                      Share
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}
@@ -419,11 +453,11 @@ function SavedAnswerModal({ bookmark, fontSize, onClose, onOpenScan, onRemove })
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6"
+      className="modal-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#2b1d12]/55 p-3 backdrop-blur-sm sm:p-6"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/60 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
+        className="modal-card-enter flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#b8862f]/60 bg-[#faf0da] text-[#2a1a0e] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2 border-b border-[#b8862f]/35 bg-[#f1e3c6] px-5 py-3.5">
@@ -500,10 +534,19 @@ export default function App() {
     const saved = localStorage.getItem(SIDEBAR_OPEN_KEY);
     return saved === null ? true : saved === "1";
   });
-  const [bookmarksOpen, setBookmarksOpen] = useState(false); // closed by default
+  // Only one right panel opens at a time: null | "bookmarks" | "chats"
+  const [activeRightPanel, setActiveRightPanel] = useState(null);
   const [bookmarks, setBookmarks] = useState(() => {
     try {
       const raw = localStorage.getItem(BOOKMARKS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [savedChats, setSavedChats] = useState(() => {
+    try {
+      const raw = localStorage.getItem(CHATS_KEY);
       return raw ? JSON.parse(raw) : [];
     } catch {
       return [];
@@ -514,11 +557,14 @@ export default function App() {
     return saved >= 13 && saved <= 20 ? saved : 15;
   });
   const [shloka, setShloka] = useState(null);
+  // Always start on a fresh empty screen when reopening the app / tab
+  const [activeChatId, setActiveChatId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [openScan, setOpenScan] = useState(null);
   const [verseReaderRef, setVerseReaderRef] = useState(null);
+  const [shareVerse, setShareVerse] = useState(null);
   const [savedAnswerModal, setSavedAnswerModal] = useState(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
@@ -531,6 +577,14 @@ export default function App() {
       // ignore storage quota issues
     }
   }, [bookmarks]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHATS_KEY, JSON.stringify(savedChats));
+    } catch {
+      // ignore storage quota issues
+    }
+  }, [savedChats]);
 
   useEffect(() => {
     fetch("/api/shloka-of-the-day")
@@ -565,7 +619,45 @@ export default function App() {
     } else {
       setVerseReaderRef({ chapter: bm.chapter, verse: bm.verse_start ?? bm.verse });
     }
-    if (window.innerWidth < 1024) setBookmarksOpen(false);
+    if (window.innerWidth < 1024) setActiveRightPanel(null);
+  };
+
+  const upsertSavedChat = (chatId, msgs) => {
+    if (!chatId || !msgs || msgs.length === 0) return;
+    const firstUser = msgs.find((m) => m.role === "user");
+    const firstQuestion = firstUser?.content?.trim() || "Saved chat";
+    const nowIso = new Date().toISOString();
+    setSavedChats((prev) => {
+      const existing = prev.find((c) => c.id === chatId);
+      const record = {
+        id: chatId,
+        firstQuestion,
+        createdAt: existing?.createdAt || nowIso,
+        updatedAt: nowIso,
+        messages: msgs
+      };
+      return [record, ...prev.filter((c) => c.id !== chatId)];
+    });
+  };
+
+  const handleOpenChat = (chat) => {
+    // Save current chat before switching if non-empty
+    if (activeChatId && messages.length > 0 && activeChatId !== chat.id) {
+      upsertSavedChat(activeChatId, messages);
+    }
+    setActiveChatId(chat.id);
+    setMessages(chat.messages || []);
+    setOpenScan(null);
+    if (window.innerWidth < 1024) setActiveRightPanel(null);
+  };
+
+  const handleDeleteChat = (chatId) => {
+    setSavedChats((prev) => prev.filter((c) => c.id !== chatId));
+    if (activeChatId === chatId) {
+      setActiveChatId(null);
+      setMessages([]);
+      setOpenScan(null);
+    }
   };
 
   const toggleDesktopSidebar = () => {
@@ -589,7 +681,13 @@ export default function App() {
     setIntroDone(true);
   };
 
-  const handleClearChat = () => {
+  const handleNewChat = () => {
+    // Save current chat first (never delete it) before starting a fresh chat
+    if (messages.length > 0) {
+      const idToSave = activeChatId || `chat-${Date.now()}`;
+      upsertSavedChat(idToSave, messages);
+    }
+    setActiveChatId(null);
     setMessages([]);
     setOpenScan(null);
   };
@@ -600,11 +698,17 @@ export default function App() {
 
     setInput("");
 
+    const chatId = activeChatId || `chat-${Date.now()}`;
+    if (!activeChatId) setActiveChatId(chatId);
+
     const historyForRag = messages
       .filter((m) => !m.error)
       .map((m) => ({ role: m.role, content: m.content }));
 
-    setMessages((prev) => [...prev, { id: `${Date.now()}-u`, role: "user", content: question }]);
+    const userMsg = { id: `${Date.now()}-u`, role: "user", content: question };
+    const withUser = [...messages, userMsg];
+    setMessages(withUser);
+    upsertSavedChat(chatId, withUser);
     setIsLoading(true);
 
     try {
@@ -617,34 +721,34 @@ export default function App() {
       if (!res.ok) {
         throw new Error(data.detail || "Unable to get a response right now.");
       }
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `${Date.now()}-a`,
-          role: "assistant",
-          content: data.is_busy
-            ? "Gemini is currently busy or rate-limited. Please wait a moment and try again."
-            : data.answer,
-          sources: data.sources || [],
-          verseDetail: data.verse_detail || null,
-          route: data.route || null,
-          error: data.error,
-          isBusy: Boolean(data.is_busy)
-        }
-      ]);
+      const assistantMsg = {
+        id: `${Date.now()}-a`,
+        role: "assistant",
+        content: data.is_busy
+          ? "Gemini is currently busy or rate-limited. Please wait a moment and try again."
+          : data.answer,
+        sources: data.sources || [],
+        verseDetail: data.verse_detail || null,
+        route: data.route || null,
+        error: data.error,
+        isBusy: Boolean(data.is_busy)
+      };
+      const nextMessages = [...withUser, assistantMsg];
+      setMessages(nextMessages);
+      upsertSavedChat(chatId, nextMessages);
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `${Date.now()}-e`,
-          role: "assistant",
-          content:
-            err.message ||
-            "Something went wrong while contacting the server. Please try again shortly.",
-          sources: [],
-          error: err.message
-        }
-      ]);
+      const errorMsg = {
+        id: `${Date.now()}-e`,
+        role: "assistant",
+        content:
+          err.message ||
+          "Something went wrong while contacting the server. Please try again shortly.",
+        sources: [],
+        error: err.message
+      };
+      const nextMessages = [...withUser, errorMsg];
+      setMessages(nextMessages);
+      upsertSavedChat(chatId, nextMessages);
     } finally {
       setIsLoading(false);
     }
@@ -657,7 +761,7 @@ export default function App() {
       <div className="relative flex h-screen w-full overflow-hidden bg-[#f1e3c6] text-[#2a1a0e]">
         <Sidebar
           shloka={shloka}
-          onClearChat={handleClearChat}
+          onNewChat={handleNewChat}
           onReadVerse={(chapter, verse) => setVerseReaderRef({ chapter, verse })}
           onOpenShloka={(s) => setVerseReaderRef({ ...s, verse: s.verse_start, isShlokaOfDay: true })}
           desktopOpen={desktopSidebarOpen}
@@ -685,13 +789,13 @@ export default function App() {
           {introDone && <FallingFlora active={true} zIndexClass="z-[5]" />}
 
           {/* Slim see-through header */}
-          <header className="sarathi-header relative z-20 flex h-12 shrink-0 items-center justify-between px-3 sm:px-5">
-            <div className="flex items-center gap-2">
+          <header className="sarathi-header relative z-20 flex min-h-12 shrink-0 items-center justify-between gap-2 px-3 py-1.5 sm:px-5">
+            <div className="flex min-w-0 items-center gap-2.5">
               <button
                 type="button"
                 onClick={toggleDesktopSidebar}
                 aria-label={desktopSidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
-                className="hidden h-8 w-8 items-center justify-center rounded-lg border border-[#b8862f]/45 bg-[#faf0da]/55 text-[#6b1e1e] transition hover:border-[#b8862f] hover:bg-[#faf0da]/80 lg:inline-flex"
+                className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#b8862f]/45 bg-[#faf0da]/55 text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#faf0da]/80 lg:inline-flex"
               >
                 <PanelLeft className="h-4 w-4" />
               </button>
@@ -699,32 +803,43 @@ export default function App() {
                 type="button"
                 onClick={() => setMobileSidebarOpen(true)}
                 aria-label="Open sidebar"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#b8862f]/45 bg-[#faf0da]/55 text-[#6b1e1e] lg:hidden"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#b8862f]/45 bg-[#faf0da]/55 text-[#6b1e1e] lg:hidden"
               >
                 <PanelLeft className="h-4 w-4" />
               </button>
 
-              <span
-                className={`font-heading text-xl font-bold tracking-tight text-[#6b1e1e] ${
-                  desktopSidebarOpen ? "lg:hidden" : "inline-block"
-                }`}
-              >
-                Gita Sarathi
-              </span>
+              <div className="flex min-w-0 flex-col justify-center leading-tight sm:flex-row sm:items-baseline sm:gap-2.5">
+                <span
+                  className={`font-heading shrink-0 text-xl font-bold tracking-tight text-[#6b1e1e] ${
+                    desktopSidebarOpen ? "lg:hidden" : "inline-block"
+                  }`}
+                >
+                  Gita Sarathi
+                </span>
+                <span className="truncate font-heading text-[12px] font-semibold italic text-[#6b1e1e]/85 sm:text-[13px]">
+                  {APP_TAGLINE}
+                </span>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
-                onClick={() => setBookmarksOpen((v) => !v)}
+                onClick={() =>
+                  setActiveRightPanel((p) => (p === "bookmarks" ? null : "bookmarks"))
+                }
                 aria-label="Toggle bookmarks panel"
-                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition ${
-                  bookmarksOpen
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold ${
+                  activeRightPanel === "bookmarks"
                     ? "border-[#6b1e1e]/55 bg-[#6b1e1e]/12 text-[#6b1e1e]"
                     : "border-[#b8862f]/45 bg-[#faf0da]/55 text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#faf0da]/80"
                 }`}
               >
-                <Bookmark className={`h-3.5 w-3.5 ${bookmarks.length > 0 ? "fill-[#b8862f] text-[#b8862f]" : "text-[#b8862f]"}`} />
+                <Bookmark
+                  className={`h-3.5 w-3.5 ${
+                    bookmarks.length > 0 ? "fill-[#b8862f] text-[#b8862f]" : "text-[#b8862f]"
+                  }`}
+                />
                 <span className="hidden sm:inline">Bookmarks</span>
                 <span className="rounded-full bg-[#6b1e1e]/12 px-1.5 text-[10.5px] font-bold text-[#6b1e1e]">
                   {bookmarks.length}
@@ -733,11 +848,21 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={handleClearChat}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#b8862f]/45 bg-[#faf0da]/55 px-2.5 text-xs font-semibold text-[#6b1e1e] transition hover:border-[#b8862f] hover:bg-[#faf0da]/80 sm:px-3"
+                onClick={() =>
+                  setActiveRightPanel((p) => (p === "chats" ? null : "chats"))
+                }
+                aria-label="Toggle chats panel"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold sm:px-3 ${
+                  activeRightPanel === "chats"
+                    ? "border-[#6b1e1e]/55 bg-[#6b1e1e]/12 text-[#6b1e1e]"
+                    : "border-[#b8862f]/45 bg-[#faf0da]/55 text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#faf0da]/80"
+                }`}
               >
-                <SquarePen className="h-3.5 w-3.5 text-[#b8862f]" />
-                <span className="hidden sm:inline">New chat</span>
+                <MessageSquare className="h-3.5 w-3.5 text-[#b8862f]" />
+                <span className="hidden sm:inline">Chats</span>
+                <span className="rounded-full bg-[#6b1e1e]/12 px-1.5 text-[10.5px] font-bold text-[#6b1e1e]">
+                  {savedChats.length}
+                </span>
               </button>
 
               <div className="inline-flex h-8 items-center overflow-hidden rounded-full border border-[#b8862f]/45 bg-[#faf0da]/55">
@@ -746,7 +871,7 @@ export default function App() {
                   onClick={() => adjustFontSize(-1)}
                   disabled={fontSize <= 13}
                   aria-label="Decrease text size"
-                  className="h-full px-2 text-xs font-semibold text-[#6b1e1e] transition hover:bg-[#faf0da]/80 disabled:opacity-35"
+                  className="h-full px-2 text-xs font-semibold text-[#6b1e1e] hover:bg-[#faf0da]/80 disabled:opacity-35"
                 >
                   A-
                 </button>
@@ -756,7 +881,7 @@ export default function App() {
                   onClick={() => adjustFontSize(1)}
                   disabled={fontSize >= 20}
                   aria-label="Increase text size"
-                  className="h-full px-2 text-xs font-semibold text-[#6b1e1e] transition hover:bg-[#faf0da]/80 disabled:opacity-35"
+                  className="h-full px-2 text-xs font-semibold text-[#6b1e1e] hover:bg-[#faf0da]/80 disabled:opacity-35"
                 >
                   A+
                 </button>
@@ -821,7 +946,7 @@ export default function App() {
                         return (
                           <div
                             key={msg.id || idx}
-                            className={`rounded-[22px] px-5 py-4 ${
+                            className={`msg-enter rounded-[22px] px-5 py-4 ${
                               msg.role === "user"
                                 ? "parchment-surface-user ml-auto max-w-[86%]"
                                 : "parchment-surface-answer"
@@ -881,6 +1006,7 @@ export default function App() {
                                   <SourcesAccordion
                                     sources={msg.sources}
                                     onOpenScan={setOpenScan}
+                                    onShareVerse={setShareVerse}
                                     isBookmarked={isBookmarked}
                                     onToggleBookmark={toggleBookmark}
                                   />
@@ -935,10 +1061,19 @@ export default function App() {
 
             <BookmarksPanel
               bookmarks={bookmarks}
-              open={bookmarksOpen}
-              onClose={() => setBookmarksOpen(false)}
+              open={activeRightPanel === "bookmarks"}
+              onClose={() => setActiveRightPanel(null)}
               onOpenItem={openBookmark}
               onRemoveItem={removeBookmark}
+              variant="desktop"
+            />
+            <ChatsPanel
+              chats={savedChats}
+              activeChatId={activeChatId}
+              open={activeRightPanel === "chats"}
+              onClose={() => setActiveRightPanel(null)}
+              onOpenChat={handleOpenChat}
+              onDeleteChat={handleDeleteChat}
               variant="desktop"
             />
           </div>
@@ -947,10 +1082,19 @@ export default function App() {
 
       <BookmarksPanel
         bookmarks={bookmarks}
-        open={bookmarksOpen}
-        onClose={() => setBookmarksOpen(false)}
+        open={activeRightPanel === "bookmarks"}
+        onClose={() => setActiveRightPanel(null)}
         onOpenItem={openBookmark}
         onRemoveItem={removeBookmark}
+        variant="mobile"
+      />
+      <ChatsPanel
+        chats={savedChats}
+        activeChatId={activeChatId}
+        open={activeRightPanel === "chats"}
+        onClose={() => setActiveRightPanel(null)}
+        onOpenChat={handleOpenChat}
+        onDeleteChat={handleDeleteChat}
         variant="mobile"
       />
 
@@ -964,8 +1108,14 @@ export default function App() {
         verseRef={verseReaderRef}
         onClose={() => setVerseReaderRef(null)}
         onOpenScan={setOpenScan}
+        onShareVerse={setShareVerse}
         isBookmarked={isBookmarked}
         onToggleBookmark={toggleBookmark}
+      />
+
+      <ShareCardModal
+        verse={shareVerse}
+        onClose={() => setShareVerse(null)}
       />
 
       <SavedAnswerModal

@@ -96,7 +96,7 @@ export default function BookmarksPanel({
     <>
       {(variant === "both" || variant === "desktop") && (
         <aside
-          className={`pointer-events-auto relative z-20 hidden shrink-0 overflow-hidden transition-[width] duration-300 ease-out lg:block ${
+          className={`pointer-events-auto relative z-20 hidden shrink-0 overflow-hidden transition-[width] duration-[260ms] ease-out lg:block ${
             open ? "w-[300px]" : "w-0"
           }`}
           aria-hidden={!open}
@@ -119,11 +119,11 @@ export default function BookmarksPanel({
           aria-hidden={!open}
         >
           <div
-            className="fixed inset-0 bg-[#2b1d12]/45 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-[#2b1d12]/45 backdrop-blur-[2px] transition-opacity duration-200"
             onClick={onClose}
           />
           <aside
-            className={`relative z-[60] h-full max-w-[88vw] shadow-2xl transition-transform duration-300 ease-out ${
+            className={`relative z-[60] h-full max-w-[88vw] shadow-2xl transition-transform duration-[260ms] ease-out ${
               open ? "translate-x-0" : "translate-x-full"
             }`}
           >

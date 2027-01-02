@@ -162,16 +162,24 @@ def chat(req: ChatRequest) -> dict:
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
     history = [{"role": m.role, "content": m.content} for m in req.history]
     out = rag.answer_question(question, history=history)
-    sources = [
-        {
+    translit_map = _load_translit()
+    sources = []
+    for src in out.get("sources", []):
+        ch = src.get("chapter")
+        vs = src.get("verse_start")
+        ve = src.get("verse_end")
+        tl_key = f"{ch}.{vs}" if vs == ve else f"{ch}.{vs}-{ve}"
+        crop_file = translit_map.get(tl_key, {}).get("crop_file")
+        if not crop_file and ch is not None and vs is not None and (SHLOKA_CROPS_DIR / f"{ch}_{vs}.png").is_file():
+            crop_file = f"/shlokas/{ch}_{vs}.png"
+        sources.append({
             **src,
             "translation": _display_krishna_wording(src.get("translation", "")),
             "purport_excerpt": _display_krishna_wording(src.get("purport_excerpt", "")),
             "printed_page_start": _printed_page(src.get("pdf_page_start")),
             "printed_page_end": _printed_page(src.get("pdf_page_end")),
-        }
-        for src in out.get("sources", [])
-    ]
+            "sanskrit_image": crop_file,
+        })
     verse_detail = out.get("verse_detail")
     if verse_detail:
         verse_detail = {

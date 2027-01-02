@@ -298,10 +298,107 @@
   animation: slowZoom 18s ease-in-out infinite alternate;
 }
 
+/* ---------- Gentle 200–300ms UI transitions ---------- */
+@keyframes modalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes messageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes accordionIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pageFadeIn {
+  from {
+    opacity: 0.2;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.modal-backdrop-enter {
+  animation: modalBackdropIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.modal-card-enter {
+  animation: modalCardIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.msg-enter {
+  animation: messageEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.accordion-enter {
+  animation: accordionIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.page-fade-enter {
+  animation: pageFadeIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+button {
+  transition-property: color, background-color, border-color, opacity, box-shadow, transform;
+  transition-duration: 200ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-slow-zoom,
   .sarathi-light,
-  .sarathi-dust {
-    animation: none;
+  .sarathi-dust,
+  .modal-backdrop-enter,
+  .modal-card-enter,
+  .msg-enter,
+  .accordion-enter,
+  .page-fade-enter {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -12,6 +12,7 @@ import {
   PanelLeft,
   Send,
   Share2,
+  Square,
   ThumbsDown,
   ThumbsUp,
   X
@@ -40,6 +41,8 @@ const FONT_SCALE_KEY = "gita_font_scale";
 const BOOKMARKS_KEY = "gita_bookmarks";
 const CHATS_KEY = "gita_chats";
 const INTRO_SEEN_KEY = "gita_intro_seen_v2";
+const FRIENDLY_ERROR =
+  "Hare Krishna! I am unable to answer right now. Please try again after some time.";
 
 function replaceBlessedLord(text) {
   if (!text) return text;
@@ -596,6 +599,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const bottomRef = useRef(null);
+  const abortControllerRef = useRef(null);
 
   const stopIntroAudio = () => {
     introAudioStartedRef.current = false;
@@ -740,7 +744,33 @@ export default function App() {
     });
   };
 
+  const stopGenerating = (appendNotice = true) => {
+    const controller = abortControllerRef.current;
+    if (!controller) return;
+    abortControllerRef.current = null;
+    controller.abort();
+    setIsLoading(false);
+    if (appendNotice) {
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        if (!last || last.role !== "user") return prev;
+        const stoppedMsg = {
+          id: `${Date.now()}-s`,
+          role: "assistant",
+          content: "*Stopped.*",
+          sources: [],
+          route: "stopped",
+          error: true
+        };
+        const next = [...prev, stoppedMsg];
+        if (activeChatId) upsertSavedChat(activeChatId, next);
+        return next;
+      });
+    }
+  };
+
   const handleOpenChat = (chat) => {
+    stopGenerating(false);
     // Save current chat before switching if non-empty
     if (activeChatId && messages.length > 0 && activeChatId !== chat.id) {
       upsertSavedChat(activeChatId, messages);
@@ -752,6 +782,9 @@ export default function App() {
   };
 
   const handleDeleteChat = (chatId) => {
+    if (activeChatId === chatId) {
+      stopGenerating(false);
+    }
     setSavedChats((prev) => prev.filter((c) => c.id !== chatId));
     if (activeChatId === chatId) {
       setActiveChatId(null);
@@ -777,6 +810,7 @@ export default function App() {
   };
 
   const handleNewChat = () => {
+    stopGenerating(false);
     // Save current chat first (never delete it) before starting a fresh chat
     if (messages.length > 0) {
       const idToSave = activeChatId || `chat-${Date.now()}`;
@@ -804,48 +838,55 @@ export default function App() {
     const withUser = [...messages, userMsg];
     setMessages(withUser);
     upsertSavedChat(chatId, withUser);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setIsLoading(true);
 
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, history: historyForRag })
+        body: JSON.stringify({ question, history: historyForRag }),
+        signal: controller.signal
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || "Unable to get a response right now.");
+      if (abortControllerRef.current !== controller) return;
+      const data = await res.json().catch(() => null);
+      if (abortControllerRef.current !== controller) return;
+      if (!res.ok || !data || !data.answer) {
+        throw new Error(FRIENDLY_ERROR);
       }
       const assistantMsg = {
         id: `${Date.now()}-a`,
         role: "assistant",
-        content: data.is_busy
-          ? "Gemini is currently busy or rate-limited. Please wait a moment and try again."
-          : data.answer,
+        content: data.answer,
         sources: data.sources || [],
         verseDetail: data.verse_detail || null,
         route: data.route || null,
-        error: data.error,
-        isBusy: Boolean(data.is_busy)
+        error: data.route === "error"
       };
       const nextMessages = [...withUser, assistantMsg];
       setMessages(nextMessages);
       upsertSavedChat(chatId, nextMessages);
     } catch (err) {
+      if (err?.name === "AbortError" || abortControllerRef.current !== controller) {
+        return;
+      }
       const errorMsg = {
         id: `${Date.now()}-e`,
         role: "assistant",
-        content:
-          err.message ||
-          "Something went wrong while contacting the server. Please try again shortly.",
+        content: FRIENDLY_ERROR,
         sources: [],
-        error: err.message
+        error: true
       };
       const nextMessages = [...withUser, errorMsg];
       setMessages(nextMessages);
       upsertSavedChat(chatId, nextMessages);
     } finally {
-      setIsLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setIsLoading(false);
+      }
     }
   };
 
@@ -1223,7 +1264,7 @@ export default function App() {
                                 </button>
                               </div>
                             )}
-                            {msg.role === "assistant" && !msg.error && msg.route !== "d" && (
+                            {msg.role === "assistant" && !msg.error && msg.route !== "d" && msg.route !== "error" && msg.route !== "identity" && (
                               <>
                                 <MessageActions
                                   msg={msg}
@@ -1247,9 +1288,20 @@ export default function App() {
                       })}
 
                       {isLoading && (
-                        <div className="parchment-surface inline-flex items-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-medium text-[#2a1a0e]">
-                          <Loader2 className="h-4 w-4 animate-spin text-[#b8862f]" />
-                          Seeking guidance from Bhagavad-gita As It Is...
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="parchment-surface inline-flex items-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-medium text-[#2a1a0e]">
+                            <Loader2 className="h-4 w-4 animate-spin text-[#b8862f]" />
+                            Seeking guidance from Bhagavad-gita As It Is...
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => stopGenerating(true)}
+                            aria-label="Stop generating"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[#6b1e1e]/55 bg-[#faf0da]/85 px-3.5 py-2 text-xs font-semibold text-[#6b1e1e] shadow-sm hover:border-[#6b1e1e] hover:bg-[#fff8ea]"
+                          >
+                            <Square className="h-3 w-3 fill-[#6b1e1e]" />
+                            Stop
+                          </button>
                         </div>
                       )}
 
@@ -1276,14 +1328,26 @@ export default function App() {
                     disabled={isLoading}
                     className="min-w-0 flex-1 bg-transparent py-2 text-[14px] font-medium text-[#2a1a0e] placeholder-[#2a1a0e]/60 focus:outline-none sm:text-[14.5px]"
                   />
-                  <button
-                    type="submit"
-                    disabled={isLoading || !input.trim()}
-                    aria-label="Send question"
-                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#6b1e1e] text-[#faf0da] shadow-sm transition hover:bg-[#822626] disabled:opacity-45"
-                  >
-                    <Send className="h-4 w-4" />
-                  </button>
+                  {isLoading ? (
+                    <button
+                      type="button"
+                      onClick={() => stopGenerating(true)}
+                      aria-label="Stop generating"
+                      title="Stop"
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#6b1e1e]/60 bg-[#6b1e1e] text-[#faf0da] shadow-sm hover:bg-[#822626]"
+                    >
+                      <Square className="h-3.5 w-3.5 fill-[#faf0da]" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!input.trim()}
+                      aria-label="Send question"
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#6b1e1e] text-[#faf0da] shadow-sm transition hover:bg-[#822626] disabled:opacity-45"
+                    >
+                      <Send className="h-4 w-4" />
+                    </button>
+                  )}
                 </form>
               </div>
             </div>

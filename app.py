@@ -616,26 +616,28 @@ def main() -> None:
 
         with st.chat_message("assistant"):
             with st.spinner("Searching Bhagavad-Gita As It Is and preparing your answer..."):
-                out = rag.answer_question(prompt, history=history_for_rag)
+                try:
+                    out = rag.answer_question(prompt, history=history_for_rag)
+                except Exception:
+                    out = {
+                        "answer": rag.FRIENDLY_ERROR,
+                        "sources": [],
+                        "error": True,
+                    }
 
-            if out.get("is_busy"):
-                st.warning(
-                    "Gemini is currently busy or rate-limited. Please wait a moment and try again."
-                )
-            elif out.get("error"):
-                st.error(out["answer"])
+            if out.get("error"):
+                st.warning(rag.FRIENDLY_ERROR)
             else:
                 st.markdown(out["answer"])
 
             msg_idx = len(st.session_state.messages)
             st.session_state.messages.append({
                 "role": "assistant",
-                "content": out["answer"],
-                "sources": out.get("sources", []),
+                "content": rag.FRIENDLY_ERROR if out.get("error") else out["answer"],
+                "sources": [] if out.get("error") else out.get("sources", []),
                 "rewritten_query": out.get("rewritten_query"),
                 "retrieval_mode": out.get("retrieval_mode"),
-                "error": out.get("error"),
-                "is_busy": out.get("is_busy", False),
+                "error": bool(out.get("error")),
             })
             if out.get("sources"):
                 _render_sources(msg_idx, out["sources"], page_map)

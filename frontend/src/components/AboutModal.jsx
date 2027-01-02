@@ -56,6 +56,12 @@ export default function AboutModal({ open, onClose, onReplayIntro }) {
             verses and links directly to the scanned book pages.
           </p>
 
+          <p className="text-xs leading-relaxed text-[#2a1a0e]/85">
+            To answer natural-language questions, Gita Sarathi sends your question and relevant
+            book passages to <strong>an AI service</strong>. Please verify important points in the
+            scanned pages or printed book.
+          </p>
+
           <div className="rounded-xl border border-[#b8862f]/35 bg-[#f7ebd2] px-4 py-3 text-xs font-medium text-[#2a1a0e]">
             Made with devotion by <strong className="text-[#6b1e1e]">Maduraa and Jashwanth</strong>
             <br />

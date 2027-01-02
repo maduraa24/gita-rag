@@ -21,8 +21,15 @@ TRANSLIT_PATH = BASE_DIR / "data" / "translit.json"
 PRINTED_PAGES_PATH = BASE_DIR / "data" / "printed_pages.json"
 
 TEMPERATURE = 0.2
-MAX_RETRIES = 4
-BASE_BACKOFF_S = 2.0
+RATE_LIMIT_COOLDOWN_S = 60.0
+
+FRIENDLY_ERROR = (
+    "Hare Krishna! I am unable to answer right now. Please try again after some time."
+)
+
+IDENTITY_REPLY = (
+    "Hare Krishna! I am Gita Sarathi, an AI assistant built on Bhagavad-gita As It Is."
+)
 
 UNRELATED_REPLY = (
     "Hare Krishna! I am built only on Bhagavad-gita As It Is, "
@@ -75,11 +82,15 @@ _ANSWER_SYSTEM = (
     "short supporting quotes.\n"
     "8. If the provided passages do not answer this question, say clearly: "
     "\"The retrieved passages from Bhagavad-gita As It Is do not directly answer this question.\" "
-    "and do not answer from general knowledge."
+    "and do not answer from general knowledge.\n"
+    "9. Never mention any AI company, vendor, API, or model name. If asked who powers or made you, "
+    "say only that you are Gita Sarathi, an AI assistant built on Bhagavad-gita As It Is. "
+    "Never claim to be a human."
 )
 
 _CLIENT_CACHE: dict = {}
 _DATA_CACHE: dict = {}
+_MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
 
 
 _QUERY_FILLER_WORDS = {
@@ -309,32 +320,75 @@ def match_sanskrit_line(query: str) -> tuple[dict | None, float]:
     return None, round(best_score, 4)
 
 
-def _get_client_and_model() -> tuple[genai.Client, str]:
+class _FatalClientError(RuntimeError):
+    """Raised on bad API key / bad request so callers abort immediately without retrying."""
+
+
+def _scrub_secret(text: str) -> str:
+    secret = _CLIENT_CACHE.get("api_key", "") or os.getenv("GEMINI_API_KEY", "").strip()
+    if secret and secret in text:
+        return text.replace(secret, "[REDACTED]")
+    return text
+
+
+def _log_internal(context: str, detail: str) -> None:
+    """Log real technical causes to terminal only, never printing API keys."""
+    safe = _scrub_secret(str(detail))
+    print(f"[Gita Sarathi] {context}: {safe}")
+
+
+def _get_client_and_models() -> tuple[genai.Client, list[str]]:
     load_dotenv(BASE_DIR / ".env")
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    model = os.getenv("GEMINI_MODEL", "").strip()
+    primary = os.getenv("GEMINI_MODEL", "").strip()
+    fallback_raw = os.getenv("GEMINI_FALLBACK_MODELS", "")
+    fallbacks = [m.strip() for m in fallback_raw.split(",") if m.strip()]
+
+    models: list[str] = []
+    for m in [primary, *fallbacks]:
+        if m and m not in models:
+            models.append(m)
+
     if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is not set in .env")
-    if not model:
-        raise RuntimeError("GEMINI_MODEL is not set in .env")
+        raise RuntimeError("Missing GEMINI_API_KEY in environment")
+    if not models:
+        raise RuntimeError("Missing GEMINI_MODEL in environment")
+
     if _CLIENT_CACHE.get("api_key") != api_key:
         _CLIENT_CACHE["client"] = genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=30000),
+            http_options=types.HttpOptions(timeout=25000),
         )
         _CLIENT_CACHE["api_key"] = api_key
-    _CLIENT_CACHE["model"] = model
-    return _CLIENT_CACHE["client"], model
+    return _CLIENT_CACHE["client"], models
 
 
-def _is_retryable_error(exc: Exception) -> bool:
+def _is_fatal_client_error(exc: Exception) -> bool:
+    """True for bad key / auth / bad request errors that must NOT retry or fall back."""
+    msg = str(exc).upper()
+    fatal_tokens = (
+        "API_KEY_INVALID", "API KEY NOT VALID", "INVALID API KEY",
+        "UNAUTHENTICATED", "PERMISSION_DENIED", "INVALID_ARGUMENT",
+        "BAD_REQUEST", "401", "403", "400",
+    )
+    return any(tok in msg for tok in fatal_tokens)
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    msg = str(exc).upper()
+    return any(tok in msg for tok in ("429", "RESOURCE_EXHAUSTED", "RATE_LIMIT", "RATE LIMIT", "QUOTA"))
+
+
+def _is_fallback_error(exc: Exception) -> bool:
+    """True for rate limits, busy/server errors, timeouts, or model-not-found."""
     msg = str(exc).upper()
     return any(
-        token in msg
-        for token in (
-            "429", "503", "500", "504", "RESOURCE_EXHAUSTED",
-            "RATE_LIMIT", "RATE LIMIT", "QUOTA", "UNAVAILABLE",
-            "DEADLINE_EXCEEDED", "HIGH DEMAND",
+        tok in msg
+        for tok in (
+            "429", "RESOURCE_EXHAUSTED", "RATE_LIMIT", "RATE LIMIT", "QUOTA",
+            "503", "500", "502", "504", "UNAVAILABLE", "HIGH DEMAND", "OVERLOADED",
+            "DEADLINE_EXCEEDED", "TIMEOUT", "TIMED OUT",
+            "404", "NOT_FOUND", "NOT FOUND", "IS NOT SUPPORTED", "UNKNOWN MODEL",
         )
     )
 
@@ -344,10 +398,20 @@ def _call_gemini(
     system_instruction: str,
     temperature: float = TEMPERATURE,
 ) -> str:
-    client, model = _get_client_and_model()
-    api_key = _CLIENT_CACHE.get("api_key", "")
+    """Try GEMINI_MODEL, then each GEMINI_FALLBACK_MODELS entry, with cooldown on 429."""
+    client, models = _get_client_and_models()
+    now = time.monotonic()
+
+    # Build ordered list skipping models currently on rate-limit cooldown
+    active_models = [m for m in models if _MODEL_COOLDOWN_UNTIL.get(m, 0.0) <= now]
+    if not active_models:
+        # All models are in cooldown; log and fail immediately without hammering them
+        remaining = min(_MODEL_COOLDOWN_UNTIL.get(m, now) - now for m in models)
+        _log_internal("models", f"All models on rate-limit cooldown (~{max(0.0, remaining):.0f}s left)")
+        raise RuntimeError("All configured models are temporarily rate-limited")
+
     last_err: Exception | None = None
-    for attempt in range(1, MAX_RETRIES + 1):
+    for idx, model in enumerate(active_models):
         try:
             resp = client.models.generate_content(
                 model=model,
@@ -360,17 +424,34 @@ def _call_gemini(
             return (resp.text or "").strip()
         except Exception as exc:
             last_err = exc
-            safe_msg = str(exc).replace(api_key, "[REDACTED]") if api_key else str(exc)
-            if attempt < MAX_RETRIES and _is_retryable_error(exc):
-                delay = BASE_BACKOFF_S * (2 ** (attempt - 1))
-                print(
-                    f"[Gemini retry {attempt}/{MAX_RETRIES - 1}] "
-                    f"{type(exc).__name__}: {safe_msg[:140]} — waiting {delay:.1f}s"
+            safe_msg = _scrub_secret(str(exc))
+
+            # Do NOT retry or move on for bad API key / bad request
+            if _is_fatal_client_error(exc):
+                _log_internal(f"fatal error on {model}", f"{type(exc).__name__}: {safe_msg}")
+                raise _FatalClientError("Fatal API client error") from None
+
+            if _is_rate_limit_error(exc):
+                _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + RATE_LIMIT_COOLDOWN_S
+                _log_internal(
+                    f"rate-limited {model} (cooldown {RATE_LIMIT_COOLDOWN_S:.0f}s)",
+                    f"{type(exc).__name__}: {safe_msg[:220]}",
                 )
-                time.sleep(delay)
                 continue
-            raise RuntimeError(f"Gemini API error ({type(exc).__name__}): {safe_msg}") from None
-    raise RuntimeError(f"Gemini API failed after retries: {last_err}")
+
+            if _is_fallback_error(exc):
+                _log_internal(
+                    f"fallback from {model} ({idx + 1}/{len(active_models)})",
+                    f"{type(exc).__name__}: {safe_msg[:220]}",
+                )
+                continue
+
+            # Unknown/network error (e.g. DNS, connection refused) — log and stop
+            _log_internal(f"unexpected error on {model}", f"{type(exc).__name__}: {safe_msg[:220]}")
+            raise RuntimeError("Model request failed") from None
+
+    _log_internal("models", f"All candidate models failed. Last: {type(last_err).__name__}: {last_err}")
+    raise RuntimeError("All configured models failed") from None
 
 
 def _format_history(history: list[dict] | None, max_turns: int = 4) -> str:
@@ -406,40 +487,59 @@ def _detect_requested_verse_parts(question: str) -> set[str]:
     return parts
 
 
+def _detect_identity_question(question: str) -> bool:
+    """Detect questions about what model/company powers or built the app, or whether it is human."""
+    low = re.sub(r"\s+", " ", question.lower()).strip()
+    patterns = (
+        r"\b(what|which)\s+(ai\s+)?(model|llm|engine|company|tech|technology|service|api)\b",
+        r"\b(powered|run|runs|running|built|backed|made)\s+by\s+(what|which|who|ai|google|openai|anthropic|meta|gemini|gpt|chatgpt|claude)\b",
+        r"\bwhat\s+powers\s+(you|this|the\s+app|gita\s+sarathi)\b",
+        r"\bwho\s+(powers|trained|created|built|made)\s+(you|this\s+app|this\s+bot|this\s+ai|gita\s+sarathi)\b",
+        r"\bare\s+you\s+(a\s+|an\s+)?(human|person|real\s+person|bot|ai|gemini|chatgpt|gpt|claude|openai|google|llama)\b",
+        r"\b(do\s+you\s+use|using|is\s+this)\s+(gemini|chatgpt|gpt|openai|claude|anthropic|google\s+ai|llama)\b",
+        r"\bwhat\s+(are|is)\s+you\b",
+        r"\bwho\s+are\s+you\b",
+    )
+    return any(re.search(p, low) for p in patterns)
+
+
 def _detect_book_fact_intent(question: str) -> bool:
     low = question.lower()
     if any(k in low for k in (
         "how many chapters", "number of chapters", "total chapters",
         "how many verses", "number of verses", "total verses",
+        "how many slokas", "how many shlokas", "total slokas", "total shlokas",
         "list of chapters", "list all chapters", "all chapters", "all 18 chapters",
+        "tell me the chapters", "chapters of the gita", "chapters in the gita",
         "chapter names", "chapter titles", "titles of chapters", "names of the chapters",
-        "name of chapter", "title of chapter", "what is chapter",
-        "who speaks in", "speakers in", "who are the speakers",
+        "name of all chapters", "name of chapter", "title of chapter", "what is chapter",
+        "who speaks in", "speakers in", "who are the speakers", "main speakers",
     )):
         return True
     if re.search(r"\bchapter\s+\d{1,2}\s+(title|name|called|about|verses|verse count)\b", low):
         return True
-    if re.search(r"\bhow many verses\b.*\bchapter\s+\d{1,2}\b", low):
+    if re.search(r"\bhow many (verses|shlokas|slokas)\b.*\bchapter\s+\d{1,2}\b", low):
         return True
     return False
 
 
 def _answer_book_facts(question: str) -> dict:
-    """Answer book metadata questions directly from data/book_info.json (no Gemini)."""
+    """Answer book metadata questions directly from local metadata (no AI call)."""
     info = _load_aux_data()["book_info"]
     if not info:
+        _log_internal("book_info", "data/book_info.json is missing or empty")
         return {
             "question": question,
             "rewritten_query": question,
             "route": "b",
-            "answer": "Book metadata (`data/book_info.json`) is not available right now.",
+            "answer": FRIENDLY_ERROR,
             "retrieved_verses": [],
             "sources": [],
             "quoted_verses": [],
             "unverified_citations": [],
             "unverified_quotes": [],
             "retrieval_mode": "book_info",
-            "error": None,
+            "error": True,
             "is_busy": False,
         }
 
@@ -566,7 +666,7 @@ def _build_verse_detail_response(
             "question": question,
             "rewritten_query": question,
             "route": "a",
-            "answer": f"Could not find BG {ch}.{v} in `data/verses.jsonl`.",
+            "answer": f"Could not find BG {ch}.{v} in the book.",
             "retrieved_verses": [],
             "sources": [],
             "quoted_verses": [],
@@ -730,6 +830,8 @@ def route_question(question: str, history: list[dict] | None = None) -> tuple[st
         raw = _call_gemini(prompt, system_instruction=_ROUTER_SYSTEM, temperature=0.0).lower().strip()
         letter = raw[:1] if raw and raw[:1] in ("a", "b", "c", "d") else "c"
         return letter, {}
+    except _FatalClientError:
+        raise
     except RuntimeError:
         return "c", {}
 
@@ -754,6 +856,8 @@ def rewrite_query(question: str, history: list[dict] | None = None) -> str:
         prompt = f"Question: {question}\n\nRewritten search question:"
     try:
         rewritten = _call_gemini(prompt, system_instruction=_REWRITE_SYSTEM, temperature=0.0)
+    except _FatalClientError:
+        raise
     except RuntimeError:
         return question
     cleaned = rewritten.strip().strip('"').strip("'")
@@ -913,7 +1017,7 @@ def _explain_direct_verse(
             "question": question,
             "rewritten_query": question,
             "route": "a",
-            "answer": f"Could not find BG {ch}.{v} in `data/verses.jsonl`.",
+            "answer": f"Could not find BG {ch}.{v} in the book.",
             "retrieved_verses": [],
             "sources": [],
             "quoted_verses": [],
@@ -958,22 +1062,32 @@ def _explain_direct_verse(
     )
     prompt = "\n\n".join(prompt_parts)
 
-    is_busy = False
     try:
         answer_text = _call_gemini(prompt, system_instruction=_ANSWER_SYSTEM, temperature=TEMPERATURE)
         api_error = None
-    except RuntimeError as exc:
-        api_error = str(exc)
-        is_busy = _is_retryable_error(exc)
-        answer_text = (
-            "Gemini is temporarily busy or rate-limited right now. "
-            "Please wait a few seconds and try your question again."
-            if is_busy
-            else f"I could not reach the Gemini model right now. Please try again shortly.\n\nDetails: {exc}"
-        )
+    except Exception as exc:
+        _log_internal("direct_explain", f"{type(exc).__name__}: {exc}")
+        api_error = True
+        answer_text = FRIENDLY_ERROR
+
+    if api_error or not answer_text:
+        return {
+            "question": question,
+            "rewritten_query": label,
+            "route": "a",
+            "answer": FRIENDLY_ERROR,
+            "retrieved_verses": [],
+            "sources": [],
+            "quoted_verses": [],
+            "unverified_citations": [],
+            "unverified_quotes": [],
+            "retrieval_mode": "error",
+            "error": True,
+            "is_busy": False,
+        }
 
     quoted_verses, unverified = verify_citations(answer_text, [retrieved_verse])
-    unverified_quotes = [] if api_error else verify_quotes(answer_text, [retrieved_verse])
+    unverified_quotes = verify_quotes(answer_text, [retrieved_verse])
 
     warnings = []
     if unverified:
@@ -1022,13 +1136,51 @@ def _explain_direct_verse(
         "unverified_citations": unverified,
         "unverified_quotes": unverified_quotes,
         "retrieval_mode": "direct_explain",
-        "error": api_error,
-        "is_busy": is_busy,
+        "error": None,
+        "is_busy": False,
     }
 
 
 def answer_question(question: str, history: list[dict] | None = None) -> dict:
-    """Route FIRST -> handle direct/facts/unrelated -> otherwise hybrid RAG + verification."""
+    """Route FIRST -> handle identity/direct/facts/unrelated -> otherwise hybrid RAG + verification."""
+    try:
+        return _answer_question_impl(question, history=history)
+    except Exception as exc:
+        _log_internal("answer_question", f"{type(exc).__name__}: {exc}")
+        return {
+            "question": question,
+            "rewritten_query": "",
+            "route": "error",
+            "answer": FRIENDLY_ERROR,
+            "retrieved_verses": [],
+            "sources": [],
+            "quoted_verses": [],
+            "unverified_citations": [],
+            "unverified_quotes": [],
+            "retrieval_mode": "error",
+            "error": True,
+            "is_busy": False,
+        }
+
+
+def _answer_question_impl(question: str, history: list[dict] | None = None) -> dict:
+    # 0. Identity questions (answered deterministically even when AI service is offline)
+    if _detect_identity_question(question):
+        return {
+            "question": question,
+            "rewritten_query": "",
+            "route": "identity",
+            "answer": IDENTITY_REPLY,
+            "retrieved_verses": [],
+            "sources": [],
+            "quoted_verses": [],
+            "unverified_citations": [],
+            "unverified_quotes": [],
+            "retrieval_mode": "identity",
+            "error": None,
+            "is_busy": False,
+        }
+
     route, meta = route_question(question, history=history)
 
     # Route (d): unrelated -> NO search, NO sources, exact reply
@@ -1078,22 +1230,32 @@ def answer_question(question: str, history: list[dict] | None = None) -> dict:
     prompt_parts.append(f"User question: {question}")
     prompt = "\n\n".join(prompt_parts)
 
-    is_busy = False
     try:
         answer_text = _call_gemini(prompt, system_instruction=_ANSWER_SYSTEM, temperature=TEMPERATURE)
         api_error = None
-    except RuntimeError as exc:
-        api_error = str(exc)
-        is_busy = _is_retryable_error(exc)
-        answer_text = (
-            "Gemini is temporarily busy or rate-limited right now. "
-            "Please wait a few seconds and try your question again."
-            if is_busy
-            else f"I could not reach the Gemini model right now. Please try again shortly.\n\nDetails: {exc}"
-        )
+    except Exception as exc:
+        _log_internal("rag_answer", f"{type(exc).__name__}: {exc}")
+        api_error = True
+        answer_text = FRIENDLY_ERROR
+
+    if api_error or not answer_text:
+        return {
+            "question": question,
+            "rewritten_query": rewritten,
+            "route": "c",
+            "answer": FRIENDLY_ERROR,
+            "retrieved_verses": [],
+            "sources": [],
+            "quoted_verses": [],
+            "unverified_citations": [],
+            "unverified_quotes": [],
+            "retrieval_mode": "error",
+            "error": True,
+            "is_busy": False,
+        }
 
     quoted_verses, unverified = verify_citations(answer_text, retrieved_verses)
-    unverified_quotes = [] if api_error else verify_quotes(answer_text, retrieved_verses)
+    unverified_quotes = verify_quotes(answer_text, retrieved_verses)
 
     warnings = []
     if unverified:
@@ -1115,8 +1277,8 @@ def answer_question(question: str, history: list[dict] | None = None) -> dict:
         "unverified_citations": unverified,
         "unverified_quotes": unverified_quotes,
         "retrieval_mode": retrieved.get("mode"),
-        "error": api_error,
-        "is_busy": is_busy,
+        "error": None,
+        "is_busy": False,
     }
 
 

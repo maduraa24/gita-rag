@@ -8,8 +8,8 @@ from pathlib import Path
 import re
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException, Response
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import pymupdf
@@ -35,6 +35,18 @@ CURATED_SHLOKAS = [
 ]
 
 app = FastAPI(title="Bhagavad-gita As It Is — Q&A")
+
+FRIENDLY_ERROR = rag.FRIENDLY_ERROR
+
+
+@app.exception_handler(Exception)
+async def _global_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """Never leak tracebacks, error codes, or vendor names to users."""
+    rag._log_internal("server_error", f"{type(exc).__name__}: {exc}")
+    return JSONResponse(
+        status_code=500,
+        content={"answer": FRIENDLY_ERROR},
+    )
 
 
 class ChatMessage(BaseModel):
@@ -156,47 +168,57 @@ def shloka_of_the_day() -> dict:
 
 @app.post("/api/chat")
 def chat(req: ChatRequest) -> dict:
-    """Answer a Gita question using answer.py while keeping GEMINI_API_KEY on the server."""
+    """Answer a Gita question using answer.py without exposing API details, errors, or model names."""
     question = req.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
-    history = [{"role": m.role, "content": m.content} for m in req.history]
-    out = rag.answer_question(question, history=history)
-    translit_map = _load_translit()
-    sources = []
-    for src in out.get("sources", []):
-        ch = src.get("chapter")
-        vs = src.get("verse_start")
-        ve = src.get("verse_end")
-        tl_key = f"{ch}.{vs}" if vs == ve else f"{ch}.{vs}-{ve}"
-        crop_file = translit_map.get(tl_key, {}).get("crop_file")
-        if not crop_file and ch is not None and vs is not None and (SHLOKA_CROPS_DIR / f"{ch}_{vs}.png").is_file():
-            crop_file = f"/shlokas/{ch}_{vs}.png"
-        sources.append({
-            **src,
-            "translation": _display_krishna_wording(src.get("translation", "")),
-            "purport_excerpt": _display_krishna_wording(src.get("purport_excerpt", "")),
-            "printed_page_start": _printed_page(src.get("pdf_page_start")),
-            "printed_page_end": _printed_page(src.get("pdf_page_end")),
-            "sanskrit_image": crop_file,
-        })
-    verse_detail = out.get("verse_detail")
-    if verse_detail:
-        verse_detail = {
-            **verse_detail,
-            "translation": _display_krishna_wording(verse_detail.get("translation", "")),
-            "purport": _display_krishna_wording(verse_detail.get("purport", "")),
+    try:
+        history = [{"role": m.role, "content": m.content} for m in req.history]
+        out = rag.answer_question(question, history=history)
+        translit_map = _load_translit()
+        sources = []
+        for src in out.get("sources", []):
+            ch = src.get("chapter")
+            vs = src.get("verse_start")
+            ve = src.get("verse_end")
+            tl_key = f"{ch}.{vs}" if vs == ve else f"{ch}.{vs}-{ve}"
+            crop_file = translit_map.get(tl_key, {}).get("crop_file")
+            if not crop_file and ch is not None and vs is not None and (SHLOKA_CROPS_DIR / f"{ch}_{vs}.png").is_file():
+                crop_file = f"/shlokas/{ch}_{vs}.png"
+            sources.append({
+                **src,
+                "translation": _display_krishna_wording(src.get("translation", "")),
+                "purport_excerpt": _display_krishna_wording(src.get("purport_excerpt", "")),
+                "printed_page_start": _printed_page(src.get("pdf_page_start")),
+                "printed_page_end": _printed_page(src.get("pdf_page_end")),
+                "sanskrit_image": crop_file,
+            })
+        verse_detail = out.get("verse_detail")
+        if verse_detail:
+            verse_detail = {
+                **verse_detail,
+                "translation": _display_krishna_wording(verse_detail.get("translation", "")),
+                "purport": _display_krishna_wording(verse_detail.get("purport", "")),
+            }
+        ans = _display_krishna_wording(out.get("answer", "")).strip() or FRIENDLY_ERROR
+        return {
+            "question": out.get("question", question),
+            "route": out.get("route"),
+            "answer": ans,
+            "sources": sources,
+            "verse_detail": verse_detail,
+            "retrieval_mode": out.get("retrieval_mode"),
         }
-    return {
-        "question": out.get("question", question),
-        "route": out.get("route"),
-        "answer": _display_krishna_wording(out.get("answer", "")),
-        "sources": sources,
-        "verse_detail": verse_detail,
-        "retrieval_mode": out.get("retrieval_mode"),
-        "error": out.get("error"),
-        "is_busy": out.get("is_busy", False),
-    }
+    except Exception as exc:
+        rag._log_internal("/api/chat", f"{type(exc).__name__}: {exc}")
+        return {
+            "question": question,
+            "route": "error",
+            "answer": FRIENDLY_ERROR,
+            "sources": [],
+            "verse_detail": None,
+            "retrieval_mode": "error",
+        }
 
 
 @lru_cache(maxsize=1)

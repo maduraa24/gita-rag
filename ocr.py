@@ -5,6 +5,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import time
 
@@ -12,12 +13,25 @@ from PIL import Image
 import pymupdf
 import pytesseract
 
-TESSERACT_CMD = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+DEFAULT_WIN_TESSERACT = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 PDF_PARTS = ["data/part_01.pdf", "data/part_02.pdf", "data/part_03.pdf"]
 OUT_DIR = Path("data/ocr")
 PAGE_MAP_PATH = Path("data/page_map.json")
 ERROR_LOG_PATH = Path("data/ocr_errors.log")
 DPI = 300
+
+
+def resolve_tesseract_cmd() -> str | None:
+    """Return an optional Tesseract binary path (env var -> PATH -> Windows default)."""
+    env_cmd = os.getenv("TESSERACT_CMD", "").strip()
+    if env_cmd:
+        return env_cmd if Path(env_cmd).is_file() else shutil.which(env_cmd)
+    found = shutil.which("tesseract")
+    if found:
+        return found
+    if os.name == "nt" and DEFAULT_WIN_TESSERACT.is_file():
+        return str(DEFAULT_WIN_TESSERACT)
+    return None
 
 
 def atomic_write_text(target: Path, content: str) -> None:
@@ -111,10 +125,15 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if not Path(TESSERACT_CMD).is_file():
-        print(f"ERROR: Tesseract not found at {TESSERACT_CMD}", file=sys.stderr)
+    tesseract_cmd = resolve_tesseract_cmd()
+    if not tesseract_cmd:
+        print(
+            "ERROR: Tesseract not found. Install it (e.g. `sudo apt install tesseract-ocr` "
+            "on Linux) or set the TESSERACT_CMD environment variable.",
+            file=sys.stderr,
+        )
         return 1
-    pytesseract.pytesseract.tesseract_cmd = TESSERACT_CMD
+    pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
 
     page_map, total_pages = build_page_map(PDF_PARTS)
     atomic_write_text(PAGE_MAP_PATH, json.dumps(page_map, indent=2) + "\n")

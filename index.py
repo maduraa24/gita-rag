@@ -13,9 +13,10 @@ import chromadb
 from rank_bm25 import BM25Okapi
 from sentence_transformers import SentenceTransformer
 
-VERSES_PATH = Path("data/verses.jsonl")
-CHROMA_DIR = Path("data/chroma")
-BM25_PATH = Path("data/bm25.pkl")
+BASE_DIR = Path(__file__).resolve().parent
+VERSES_PATH = BASE_DIR / "data" / "verses.jsonl"
+CHROMA_DIR = BASE_DIR / "data" / "chroma"
+BM25_PATH = BASE_DIR / "data" / "bm25.pkl"
 COLLECTION_NAME = "gita"
 MODEL_NAME = "BAAI/bge-base-en-v1.5"
 CHUNK_WORDS = 250

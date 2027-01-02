@@ -4,9 +4,12 @@ from datetime import datetime
 from functools import lru_cache
 import hashlib
 import json
+import mimetypes
 from pathlib import Path
 import re
 from zoneinfo import ZoneInfo
+
+mimetypes.add_type("audio/mpeg", ".mpeg")
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
@@ -108,7 +111,9 @@ def _load_daily_verses() -> list[dict]:
 
 @lru_cache(maxsize=64)
 def _render_scanned_page_png(pdf_path: str, pdf_page: int, dpi: int = 150) -> bytes:
-    resolved = BASE_DIR / pdf_path if not Path(pdf_path).is_absolute() else Path(pdf_path)
+    # Normalize any slash style for cross-platform safety
+    norm = Path(*pdf_path.replace("\\", "/").split("/"))
+    resolved = norm if norm.is_absolute() else BASE_DIR / norm
     with pymupdf.open(resolved) as doc:
         page = doc[pdf_page - 1]
         pix = page.get_pixmap(dpi=dpi)

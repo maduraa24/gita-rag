@@ -7,10 +7,12 @@ import {
   FileText,
   Info,
   Loader2,
+  Menu,
   MessageSquare,
   PanelLeft,
   Send,
   Share2,
+  Square,
   ThumbsDown,
   ThumbsUp,
   X
@@ -39,6 +41,8 @@ const FONT_SCALE_KEY = "gita_font_scale";
 const BOOKMARKS_KEY = "gita_bookmarks";
 const CHATS_KEY = "gita_chats";
 const INTRO_SEEN_KEY = "gita_intro_seen_v2";
+const FRIENDLY_ERROR =
+  "Hare Krishna! I am unable to answer right now. Please try again after some time.";
 
 function replaceBlessedLord(text) {
   if (!text) return text;
@@ -592,8 +596,10 @@ export default function App() {
   const [shareVerse, setShareVerse] = useState(null);
   const [savedAnswerModal, setSavedAnswerModal] = useState(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const bottomRef = useRef(null);
+  const abortControllerRef = useRef(null);
 
   const stopIntroAudio = () => {
     introAudioStartedRef.current = false;
@@ -738,7 +744,33 @@ export default function App() {
     });
   };
 
+  const stopGenerating = (appendNotice = true) => {
+    const controller = abortControllerRef.current;
+    if (!controller) return;
+    abortControllerRef.current = null;
+    controller.abort();
+    setIsLoading(false);
+    if (appendNotice) {
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        if (!last || last.role !== "user") return prev;
+        const stoppedMsg = {
+          id: `${Date.now()}-s`,
+          role: "assistant",
+          content: "*Stopped.*",
+          sources: [],
+          route: "stopped",
+          error: true
+        };
+        const next = [...prev, stoppedMsg];
+        if (activeChatId) upsertSavedChat(activeChatId, next);
+        return next;
+      });
+    }
+  };
+
   const handleOpenChat = (chat) => {
+    stopGenerating(false);
     // Save current chat before switching if non-empty
     if (activeChatId && messages.length > 0 && activeChatId !== chat.id) {
       upsertSavedChat(activeChatId, messages);
@@ -750,6 +782,9 @@ export default function App() {
   };
 
   const handleDeleteChat = (chatId) => {
+    if (activeChatId === chatId) {
+      stopGenerating(false);
+    }
     setSavedChats((prev) => prev.filter((c) => c.id !== chatId));
     if (activeChatId === chatId) {
       setActiveChatId(null);
@@ -775,6 +810,7 @@ export default function App() {
   };
 
   const handleNewChat = () => {
+    stopGenerating(false);
     // Save current chat first (never delete it) before starting a fresh chat
     if (messages.length > 0) {
       const idToSave = activeChatId || `chat-${Date.now()}`;
@@ -802,48 +838,55 @@ export default function App() {
     const withUser = [...messages, userMsg];
     setMessages(withUser);
     upsertSavedChat(chatId, withUser);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setIsLoading(true);
 
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, history: historyForRag })
+        body: JSON.stringify({ question, history: historyForRag }),
+        signal: controller.signal
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || "Unable to get a response right now.");
+      if (abortControllerRef.current !== controller) return;
+      const data = await res.json().catch(() => null);
+      if (abortControllerRef.current !== controller) return;
+      if (!res.ok || !data || !data.answer) {
+        throw new Error(FRIENDLY_ERROR);
       }
       const assistantMsg = {
         id: `${Date.now()}-a`,
         role: "assistant",
-        content: data.is_busy
-          ? "Gemini is currently busy or rate-limited. Please wait a moment and try again."
-          : data.answer,
+        content: data.answer,
         sources: data.sources || [],
         verseDetail: data.verse_detail || null,
         route: data.route || null,
-        error: data.error,
-        isBusy: Boolean(data.is_busy)
+        error: data.route === "error"
       };
       const nextMessages = [...withUser, assistantMsg];
       setMessages(nextMessages);
       upsertSavedChat(chatId, nextMessages);
     } catch (err) {
+      if (err?.name === "AbortError" || abortControllerRef.current !== controller) {
+        return;
+      }
       const errorMsg = {
         id: `${Date.now()}-e`,
         role: "assistant",
-        content:
-          err.message ||
-          "Something went wrong while contacting the server. Please try again shortly.",
+        content: FRIENDLY_ERROR,
         sources: [],
-        error: err.message
+        error: true
       };
       const nextMessages = [...withUser, errorMsg];
       setMessages(nextMessages);
       upsertSavedChat(chatId, nextMessages);
     } finally {
-      setIsLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setIsLoading(false);
+      }
     }
   };
 
@@ -862,7 +905,7 @@ export default function App() {
         </>
       )}
 
-      <div className="relative flex h-screen w-full overflow-hidden bg-[#f1e3c6] text-[#2a1a0e]">
+      <div className="app-shell relative flex w-full overflow-hidden bg-[#f1e3c6] text-[#2a1a0e]">
         <Sidebar
           shloka={shloka}
           onNewChat={handleNewChat}
@@ -874,11 +917,11 @@ export default function App() {
         />
 
         {/* Main Chat Area */}
-        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f6ead2]">
-          {/* DESKTOP: Living painting fills the entire main area, anchored bottom-right */}
+        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#f6ead2]">
+          {/* Living painting fills the entire main area on BOTH desktop and phone (Share-Card-style soft veil on phone) */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-0 hidden overflow-hidden lg:block"
+            className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
           >
             <img
               src="/assets/bg.png"
@@ -887,13 +930,14 @@ export default function App() {
             />
             <div className="sarathi-light absolute inset-0" />
             <div className="sarathi-dust absolute inset-0" />
-            <div className="sarathi-vignette absolute inset-0" />
+            <div className="sarathi-vignette absolute inset-0 hidden lg:block" />
+            <div className="sarathi-mobile-veil absolute inset-0 lg:hidden" />
           </div>
 
           <FallingFlora active={true} zIndexClass="z-[5]" />
 
           {/* Slim see-through header */}
-          <header className="sarathi-header relative z-20 flex min-h-12 shrink-0 items-center justify-between gap-2 px-3 py-1.5 sm:px-5">
+          <header className="sarathi-header relative z-30 flex min-h-12 shrink-0 items-center justify-between gap-2 px-3 py-1.5 sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
               <button
                 type="button"
@@ -905,7 +949,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setMobileSidebarOpen(true)}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setMobileSidebarOpen(true);
+                }}
                 aria-label="Open sidebar"
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#b8862f]/45 bg-[#faf0da]/55 text-[#6b1e1e] lg:hidden"
               >
@@ -920,13 +967,14 @@ export default function App() {
                 >
                   Gita Sarathi
                 </span>
-                <span className="truncate font-heading text-[12px] font-semibold italic text-[#6b1e1e]/85 sm:text-[13px]">
+                <span className="truncate font-heading text-[11.5px] font-semibold italic text-[#6b1e1e]/85 sm:text-[13px]">
                   {APP_TAGLINE}
                 </span>
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {/* DESKTOP header controls */}
+            <div className="hidden shrink-0 items-center gap-2 lg:flex">
               <button
                 type="button"
                 onClick={() =>
@@ -944,7 +992,7 @@ export default function App() {
                     bookmarks.length > 0 ? "fill-[#b8862f] text-[#b8862f]" : "text-[#b8862f]"
                   }`}
                 />
-                <span className="hidden sm:inline">Bookmarks</span>
+                <span>Bookmarks</span>
                 <span className="rounded-full bg-[#6b1e1e]/12 px-1.5 text-[10.5px] font-bold text-[#6b1e1e]">
                   {bookmarks.length}
                 </span>
@@ -956,14 +1004,14 @@ export default function App() {
                   setActiveRightPanel((p) => (p === "chats" ? null : "chats"))
                 }
                 aria-label="Toggle chats panel"
-                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold sm:px-3 ${
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold ${
                   activeRightPanel === "chats"
                     ? "border-[#6b1e1e]/55 bg-[#6b1e1e]/12 text-[#6b1e1e]"
                     : "border-[#b8862f]/45 bg-[#faf0da]/55 text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#faf0da]/80"
                 }`}
               >
                 <MessageSquare className="h-3.5 w-3.5 text-[#b8862f]" />
-                <span className="hidden sm:inline">Chats</span>
+                <span>Chats</span>
                 <span className="rounded-full bg-[#6b1e1e]/12 px-1.5 text-[10.5px] font-bold text-[#6b1e1e]">
                   {savedChats.length}
                 </span>
@@ -999,22 +1047,129 @@ export default function App() {
                 className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#b8862f]/45 bg-[#faf0da]/55 px-2.5 text-xs font-semibold text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#faf0da]/80"
               >
                 <Info className="h-3.5 w-3.5 text-[#b8862f]" />
-                <span className="hidden sm:inline">About</span>
+                <span>About</span>
               </button>
             </div>
+
+            {/* MOBILE hamburger menu button */}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+              aria-expanded={mobileMenuOpen}
+              className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#b8862f]/50 bg-[#faf0da]/65 text-[#6b1e1e] hover:border-[#b8862f] hover:bg-[#faf0da]/90 lg:hidden"
+            >
+              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              {!mobileMenuOpen && (savedChats.length > 0 || bookmarks.length > 0) && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#6b1e1e] ring-1 ring-[#faf0da]"
+                />
+              )}
+            </button>
           </header>
 
-          {/* MOBILE: Painting top banner */}
+          {/* MOBILE hamburger dropdown menu (Chats, Bookmarks, A-/A+, About) */}
           <div
-            aria-hidden="true"
-            className="relative z-0 h-[190px] w-full shrink-0 overflow-hidden sm:h-[240px] lg:hidden"
+            className={`fixed inset-0 z-40 lg:hidden ${
+              mobileMenuOpen ? "pointer-events-auto" : "pointer-events-none"
+            }`}
+            aria-hidden={!mobileMenuOpen}
           >
-            <img
-              src="/assets/bg.png"
-              alt=""
-              className="sarathi-painting-banner h-full w-full select-none"
+            <div
+              onClick={() => setMobileMenuOpen(false)}
+              className={`fixed inset-0 bg-[#2b1d12]/30 backdrop-blur-[1px] transition-opacity duration-200 ${
+                mobileMenuOpen ? "opacity-100" : "opacity-0"
+              }`}
             />
-            <div className="sarathi-banner-fade absolute inset-0" />
+            <div
+              className={`absolute right-3 top-14 w-64 origin-top-right rounded-2xl border border-[#b8862f]/60 bg-[#faf0da]/95 p-2.5 text-[#2a1a0e] shadow-2xl backdrop-blur-md transition-all duration-200 ease-out ${
+                mobileMenuOpen
+                  ? "translate-y-0 scale-100 opacity-100"
+                  : "-translate-y-2 scale-95 opacity-0"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setActiveRightPanel((p) => (p === "chats" ? null : "chats"));
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-[#6b1e1e] hover:bg-[#f1e3c6]/90"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <MessageSquare className="h-4 w-4 text-[#b8862f]" />
+                  Previous chats
+                </span>
+                <span className="rounded-full bg-[#6b1e1e]/12 px-2 py-0.5 text-[11px] font-bold text-[#6b1e1e]">
+                  {savedChats.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setActiveRightPanel((p) => (p === "bookmarks" ? null : "bookmarks"));
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-[#6b1e1e] hover:bg-[#f1e3c6]/90"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <Bookmark
+                    className={`h-4 w-4 ${
+                      bookmarks.length > 0 ? "fill-[#b8862f] text-[#b8862f]" : "text-[#b8862f]"
+                    }`}
+                  />
+                  Bookmarks
+                </span>
+                <span className="rounded-full bg-[#6b1e1e]/12 px-2 py-0.5 text-[11px] font-bold text-[#6b1e1e]">
+                  {bookmarks.length}
+                </span>
+              </button>
+
+              <div className="my-1.5 h-px bg-[#b8862f]/25" />
+
+              <div className="flex items-center justify-between rounded-xl px-3 py-2">
+                <span className="text-xs font-semibold text-[#6b1e1e]">Text size</span>
+                <div className="inline-flex h-8 items-center overflow-hidden rounded-full border border-[#b8862f]/50 bg-[#fff8ea]">
+                  <button
+                    type="button"
+                    onClick={() => adjustFontSize(-1)}
+                    disabled={fontSize <= 13}
+                    aria-label="Decrease text size"
+                    className="h-full px-2.5 text-xs font-semibold text-[#6b1e1e] hover:bg-[#f1e3c6] disabled:opacity-35"
+                  >
+                    A-
+                  </button>
+                  <span className="px-1.5 text-[11px] font-semibold text-[#2a1a0e]/80">
+                    {fontSize}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => adjustFontSize(1)}
+                    disabled={fontSize >= 20}
+                    aria-label="Increase text size"
+                    className="h-full px-2.5 text-xs font-semibold text-[#6b1e1e] hover:bg-[#f1e3c6] disabled:opacity-35"
+                  >
+                    A+
+                  </button>
+                </div>
+              </div>
+
+              <div className="my-1.5 h-px bg-[#b8862f]/25" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setAboutOpen(true);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-[#6b1e1e] hover:bg-[#f1e3c6]/90"
+              >
+                <Info className="h-4 w-4 text-[#b8862f]" />
+                About
+              </button>
+            </div>
           </div>
 
           {/* Middle row: chat column + right collapsible bookmarks panel */}
@@ -1109,7 +1264,7 @@ export default function App() {
                                 </button>
                               </div>
                             )}
-                            {msg.role === "assistant" && !msg.error && msg.route !== "d" && (
+                            {msg.role === "assistant" && !msg.error && msg.route !== "d" && msg.route !== "error" && msg.route !== "identity" && (
                               <>
                                 <MessageActions
                                   msg={msg}
@@ -1133,9 +1288,20 @@ export default function App() {
                       })}
 
                       {isLoading && (
-                        <div className="parchment-surface inline-flex items-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-medium text-[#2a1a0e]">
-                          <Loader2 className="h-4 w-4 animate-spin text-[#b8862f]" />
-                          Seeking guidance from Bhagavad-gita As It Is...
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="parchment-surface inline-flex items-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-medium text-[#2a1a0e]">
+                            <Loader2 className="h-4 w-4 animate-spin text-[#b8862f]" />
+                            Seeking guidance from Bhagavad-gita As It Is...
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => stopGenerating(true)}
+                            aria-label="Stop generating"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[#6b1e1e]/55 bg-[#faf0da]/85 px-3.5 py-2 text-xs font-semibold text-[#6b1e1e] shadow-sm hover:border-[#6b1e1e] hover:bg-[#fff8ea]"
+                          >
+                            <Square className="h-3 w-3 fill-[#6b1e1e]" />
+                            Stop
+                          </button>
                         </div>
                       )}
 
@@ -1145,8 +1311,8 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Rounded see-through parchment input bar */}
-              <div className="shrink-0 px-4 pb-5 pt-1 sm:px-6 lg:pl-12 lg:pr-10 lg:pb-6 xl:pl-14">
+              {/* Rounded see-through parchment input bar (always visible immediately above safe area on phones) */}
+              <div className="shrink-0 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-1 sm:px-6 lg:pl-12 lg:pr-10 lg:pb-6 xl:pl-14">
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -1162,14 +1328,26 @@ export default function App() {
                     disabled={isLoading}
                     className="min-w-0 flex-1 bg-transparent py-2 text-[14px] font-medium text-[#2a1a0e] placeholder-[#2a1a0e]/60 focus:outline-none sm:text-[14.5px]"
                   />
-                  <button
-                    type="submit"
-                    disabled={isLoading || !input.trim()}
-                    aria-label="Send question"
-                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#6b1e1e] text-[#faf0da] shadow-sm transition hover:bg-[#822626] disabled:opacity-45"
-                  >
-                    <Send className="h-4 w-4" />
-                  </button>
+                  {isLoading ? (
+                    <button
+                      type="button"
+                      onClick={() => stopGenerating(true)}
+                      aria-label="Stop generating"
+                      title="Stop"
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#6b1e1e]/60 bg-[#6b1e1e] text-[#faf0da] shadow-sm hover:bg-[#822626]"
+                    >
+                      <Square className="h-3.5 w-3.5 fill-[#faf0da]" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!input.trim()}
+                      aria-label="Send question"
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#6b1e1e] text-[#faf0da] shadow-sm transition hover:bg-[#822626] disabled:opacity-45"
+                    >
+                      <Send className="h-4 w-4" />
+                    </button>
+                  )}
                 </form>
               </div>
             </div>

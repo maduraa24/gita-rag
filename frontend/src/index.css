@@ -7,9 +7,11 @@
   body,
   #root {
     height: 100%;
+    height: 100dvh;
     background-color: #f1e3c6;
     color: #2a1a0e;
     font-family: "Inter", system-ui, sans-serif;
+    overscroll-behavior: none;
   }
 
   h1,
@@ -24,6 +26,11 @@
 }
 
 /* ---------- Painting layer & living atmosphere ---------- */
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+}
+
 .sarathi-painting {
   object-fit: cover;
   object-position: right bottom;
@@ -32,11 +39,27 @@
   transform-origin: right bottom;
 }
 
+/* Soft Share-Card-style warm veil for full-screen mobile background */
+.sarathi-mobile-veil {
+  background:
+    linear-gradient(
+      to bottom,
+      rgba(241, 227, 198, 0.72) 0%,
+      rgba(246, 234, 210, 0.54) 30%,
+      rgba(246, 234, 210, 0.34) 64%,
+      rgba(59, 36, 16, 0.38) 100%
+    ),
+    radial-gradient(
+      ellipse 95% 88% at 50% 45%,
+      rgba(250, 240, 218, 0) 46%,
+      rgba(42, 26, 14, 0.28) 100%
+    );
+}
+
 @media (max-width: 1023px) {
-  .sarathi-painting-banner {
-    object-fit: cover;
-    object-position: 80% 82%;
-    filter: sepia(0.09) saturate(1.07) brightness(0.99) contrast(1.03);
+  .sarathi-painting {
+    object-position: 78% bottom;
+    filter: sepia(0.08) saturate(1.06) brightness(0.99) contrast(1.02);
   }
 }
 

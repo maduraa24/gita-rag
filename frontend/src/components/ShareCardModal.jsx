@@ -77,8 +77,18 @@ export default function ShareCardModal({ verse, onClose }) {
       }
 
       const generated = await generateShareCards(enriched);
+      // Pre-create File objects eagerly so navigator.share() stays synchronous inside the tap gesture
+      const withFiles = generated.map((card) => {
+        let file = null;
+        try {
+          file = new File([card.blob], card.filename, { type: "image/png" });
+        } catch {
+          file = null;
+        }
+        return { ...card, file };
+      });
       if (!cancelled) {
-        setCards(generated);
+        setCards(withFiles);
         setLoading(false);
       }
     };
@@ -126,30 +136,65 @@ export default function ShareCardModal({ verse, onClose }) {
     setTimeout(() => setStatusMsg(""), 2400);
   };
 
-  const handleShare = async () => {
+  const handleShare = () => {
     if (!activeCard) return;
-    if (!canShareFilesCheck(activeCard)) {
-      handleDownloadCurrent();
+
+    const files = cards.map((c) => c.file).filter(Boolean);
+    const singleFile = activeCard.file ? [activeCard.file] : [];
+
+    // Check if native Web Share API with files is available (requires HTTPS on phones!)
+    const canShareApi =
+      typeof navigator !== "undefined" &&
+      typeof navigator.share === "function" &&
+      typeof navigator.canShare === "function" &&
+      singleFile.length > 0;
+
+    if (!canShareApi) {
+      if (typeof window !== "undefined" && !window.isSecureContext) {
+        setStatusMsg(
+          "WhatsApp & system share require HTTPS. On this http:// link, tap 'Save image' to share from your gallery (on the HTTPS deployed site, 'Share' opens WhatsApp directly)."
+        );
+      } else {
+        setStatusMsg(
+          "Your browser does not support sharing image files directly. Please tap 'Save image' to share from your gallery."
+        );
+      }
       return;
     }
+
+    let payloadFiles = null;
     try {
-      const files = cards.map(
-        (c) => new File([c.blob], c.filename, { type: "image/png" })
-      );
-      const canShareAll = navigator.canShare({ files });
-      await navigator.share({
-        title: `${label} — Gita Sarathi`,
-        text: `${label} from Bhagavad-gita As It Is`,
-        files: canShareAll ? files : [files[activeIdx]]
-      });
-      setStatusMsg("Shared.");
-      setTimeout(() => setStatusMsg(""), 2000);
-    } catch (err) {
-      if (err?.name !== "AbortError") {
-        // Fall back to download if Web Share fails
-        handleDownloadCurrent();
+      if (files.length > 1 && navigator.canShare({ files })) {
+        payloadFiles = files;
+      } else if (navigator.canShare({ files: singleFile })) {
+        payloadFiles = singleFile;
       }
+    } catch {
+      payloadFiles = null;
     }
+
+    if (!payloadFiles) {
+      setStatusMsg(
+        "Direct image sharing is not supported in this browser. Please tap 'Save image' to share from your gallery."
+      );
+      return;
+    }
+
+    // Call navigator.share synchronously within the user tap gesture (maximizes Android/iOS compatibility)
+    navigator
+      .share({
+        title: `${label} — Gita Sarathi`,
+        files: payloadFiles
+      })
+      .then(() => {
+        setStatusMsg("Shared.");
+        setTimeout(() => setStatusMsg(""), 2000);
+      })
+      .catch((err) => {
+        if (err?.name !== "AbortError") {
+          setStatusMsg("Could not open share sheet. Please tap 'Save image' instead.");
+        }
+      });
   };
 
   return (
